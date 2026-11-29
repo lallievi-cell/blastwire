@@ -239,13 +239,17 @@ export function inspectBoardCell(
 
   if (cell.relay) {
     const g = TILE_GUIDE_BY_ID.relay;
+    const relayLetter = cell.relayOrder === 1 ? 'A' : cell.relayOrder === 2 ? 'B' : '';
+    const title = relayLetter ? `Relè ${relayLetter}` : g.name;
     return {
       guideId: 'relay',
-      name: cell.relayActivated ? 'Relè attivato' : g.name,
+      name: cell.relayActivated ? `${title} attivato` : title,
       badge: cell.relayActivated ? 'SEGNALE RICEVUTO' : g.badge,
       accent: cell.relayActivated ? 'emerald' : g.accent,
       iconHtml: MODULE_ICONS.arc,
-      desc: cell.relayActivated ? 'Il relè ha ricevuto un’onda.' : g.desc,
+      desc: cell.relayActivated ? 'Il relè ha ricevuto un’onda.'
+        : relayLetter === 'B' ? 'Fai arrivare l’onda dopo aver attivato il relè A.'
+        : g.desc,
     };
   }
 

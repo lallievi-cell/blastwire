@@ -18,6 +18,7 @@ interface Dialog {
 export function manageModalFocus(app: HTMLElement, dialogs: Dialog[]): void {
   let active: Dialog | undefined;
   let returnFocus: HTMLElement | null = null;
+  const modalFocus = new WeakMap<HTMLElement, HTMLElement>();
 
   function canFocus(element: HTMLElement | null): element is HTMLElement {
     return Boolean(element?.getClientRects().length && !element.matches(':disabled'));
@@ -26,21 +27,27 @@ export function manageModalFocus(app: HTMLElement, dialogs: Dialog[]): void {
   function sync(): void {
     const next = dialogs.find(({ element }) => !element.classList.contains('hidden'));
     if (next === active) return;
-    if (!active) {
-      const focused = document.activeElement;
-      returnFocus = focused instanceof HTMLElement && app.contains(focused) ? focused : null;
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement) {
+      if (!active) returnFocus = app.contains(focused) ? focused : null;
+      else if (active.element.contains(focused)) modalFocus.set(active.element, focused);
+    }
+    for (const { element } of dialogs) {
+      if (element.classList.contains('hidden')) modalFocus.delete(element);
+      element.inert = Boolean(next && next.element !== element);
     }
 
     active = next;
     app.inert = Boolean(next);
     if (next) {
+      const previous = modalFocus.get(next.element) ?? null;
       const initial = Array.from(next.element.querySelectorAll<HTMLElement>(next.initialFocus)).find(canFocus);
-      (initial ?? next.element).focus({ preventScroll: true });
+      (canFocus(previous) ? previous : initial ?? next.element).focus();
     } else {
       const target = canFocus(returnFocus)
         ? returnFocus
         : app.querySelector<HTMLElement>('.grid-cell[tabindex="0"]');
-      target?.focus({ preventScroll: true });
+      target?.focus();
       returnFocus = null;
     }
   }

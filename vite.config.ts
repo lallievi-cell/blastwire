@@ -7,8 +7,9 @@ function pagesEntryPlugin(): Plugin {
     name: 'blastwire-pages-entry',
     configureServer(server) {
       server.middlewares.use((req, _res, next) => {
-        if (req.url === '/' || req.url === '/index.html') {
-          req.url = '/app.html';
+        const [pathname, search] = (req.url ?? '').split(/\?(.*)/s);
+        if (pathname === '/' || pathname === '/index.html') {
+          req.url = search ? `/app.html?${search}` : '/app.html';
         }
         next();
       });

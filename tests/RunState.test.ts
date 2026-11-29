@@ -79,6 +79,26 @@ describe('RunState GameEngine', () => {
     expect(target.wire !== null || !target.bastionTarget).toBe(true);
   });
 
+  it('counts a scan and an unfinished salvo towards Bastion armor', () => {
+    const engine = new GameEngine('BW-B-TICK', 'demolisher');
+    engine.startSector(3);
+    engine.handleCellAction(3, 3);
+    const snap = engine.getSnapshot();
+    expect(snap.movesSinceBastion).toBe(1);
+
+    engine.setTool('sonar');
+    expect(engine.handleCellAction(3, 3).ok).toBe(true);
+    expect(snap.movesSinceBastion).toBe(2);
+
+    const mine = snap.board.flat().find((cell) => cell.isMine && !cell.armored)!;
+    engine.setTool('c4');
+    expect(engine.handleCellAction(mine.r, mine.c).ok).toBe(true);
+    const result = engine.commitDetonation(engine.beginDetonation()!);
+    expect(snap.objective.complete).toBe(false);
+    expect(result.bastionFeedback).toBeDefined();
+    expect(snap.movesSinceBastion).toBe(0);
+  });
+
   it('prevents suicide total-clear exploit when stepping on last mine', () => {
     const engine = new GameEngine('BW-FAIR-01', 'demolisher');
     engine.handleCellAction(3, 3, false);
@@ -228,6 +248,26 @@ describe('RunState GameEngine', () => {
     const out2 = engine.commitDetonation(res2);
     expect(engine.getSnapshot().omegaCoreAlive).toBe(false);
     expect(out2.campaignVictory).toBe(true);
+  });
+
+  it('ends the run when the locked Omega core is the only mine left', () => {
+    const engine = new GameEngine('BW-OMEGA-LAST');
+    engine.startSector(6);
+    const snap = engine.getSnapshot();
+    snap.board = createEmptyBoard(10, 10);
+    snap.firstClickDone = true;
+    snap.board[1][1].isMine = true;
+    snap.board[2][3].relay = true;
+    snap.board[4][4].relay = true;
+    Object.assign(snap.board[8][8], { isMine: true, omegaCore: true, omegaShield: true });
+    recalculateCounts(snap.board);
+
+    engine.setTool('c4');
+    expect(engine.handleCellAction(1, 1).ok).toBe(true);
+    expect(engine.executeDetonationSync()).not.toBeNull();
+    expect(snap.canExtract).toBe(false);
+    expect(snap.isGameOver).toBe(true);
+    expect(snap.gameOverReason).toMatch(/protette/);
   });
 
   it('restores wiring order and board state from a detached checkpoint', () => {

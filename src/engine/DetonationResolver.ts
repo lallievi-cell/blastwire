@@ -186,6 +186,7 @@ export function estimateSalvo(
       hasPotentialChain: false,
       willClearQuota: ctx.sectorScore >= ctx.sectorTarget,
       steps: [],
+      longestChain: 0,
     };
   }
 
@@ -199,6 +200,7 @@ export function estimateSalvo(
       barrel: cell.barrel,
       relay: cell.relay,
       relayActivated: cell.relayActivated,
+      relayOrder: cell.relayOrder,
       bastionTarget: cell.bastionTarget,
       isMine: Boolean(wire || cell.sonarPing || cell.omegaCore),
       omegaCore: cell.omegaCore,
@@ -287,6 +289,7 @@ export function estimateSalvo(
     hasPotentialChain,
     willClearQuota: ctx.sectorScore + result.salvoPoints >= ctx.sectorTarget,
     steps,
+    longestChain: result.longestChain,
     missionImpacts,
   };
 }
@@ -330,7 +333,11 @@ function resolveSalvo(
   const realNetwork = computeArcNetwork(realWiredMines, hasRelic('arc_diag'), board);
   const poweredPrismAxes = new Set<string>();
   const impacts = new Map<string, { depth: number; chainId: number }>();
-  let relaysRemaining = board.flat().filter((cell) => cell.relay && !cell.relayActivated).length;
+  const pendingRelays = board.flat().filter((cell) => cell.relay && !cell.relayActivated);
+  let relaysRemaining = pendingRelays.length;
+  const orderedRelays = pendingRelays
+    .filter((cell) => cell.relayOrder !== undefined)
+    .sort((a, b) => a.relayOrder! - b.relayOrder!);
   const waveBonus = hasRelic('unstable_core') ? CHARGED_WAVE_BONUS : STANDARD_WAVE_BONUS;
   const initialMult = 1 + Math.min(0.6, ctx.surgicalBonusMult);
   const multForDepth = (depth: number) => initialMult + waveBonus * depth;
@@ -357,15 +364,23 @@ function resolveSalvo(
   }));
   const queue: QueueItem[] = [];
   const processedBlasts = new Set<string>();
+  const warnedRelays = new Set<Cell>();
 
   const hitTileFromWave = (tr: number, tc: number, depth: number, chainId: number): void => {
     if (tr < 0 || tr >= rows || tc < 0 || tc >= cols) return;
     const t = board[tr][tc];
     if (t.wall || (t.omegaCore && relaysRemaining > 0)) return;
     if (t.relay && !t.relayActivated) {
-      t.relayActivated = true;
-      relaysRemaining--;
-      events.push({ kind: 'relay_hit', r: tr, c: tc });
+      const next = orderedRelays[0];
+      if (t.relayOrder === undefined || next === t) {
+        t.relayActivated = true;
+        relaysRemaining--;
+        if (t.relayOrder !== undefined) orderedRelays.shift();
+        events.push({ kind: 'relay_hit', r: tr, c: tc });
+      } else if (next?.relayOrder !== undefined && !warnedRelays.has(t)) {
+        warnedRelays.add(t);
+        events.push({ kind: 'relay_wait', r: tr, c: tc, first: next.relayOrder });
+      }
     }
     const key = cellKey(tr, tc);
     if ((t.barrel || t.isMine) && depth > (impacts.get(key)?.depth ?? 0)) {

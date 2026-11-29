@@ -59,10 +59,10 @@
               <span>₡</span>
               <span id="hud-credits">0</span>
             </div>
-            <button id="btn-speed" type="button" class="hud-icon-btn" title="Velocità animazioni (1× / 2×)">
-              1×
+            <button id="btn-settings" type="button" class="hud-icon-btn settings-open-btn" title="Impostazioni" aria-label="Impostazioni" aria-haspopup="dialog">
+              <span aria-hidden="true">⚙︎</span>
             </button>
-            <button id="btn-mute" type="button" class="hud-icon-btn" title="Audio On / Off" aria-label="Audio"></button>
+            <button id="btn-mute" type="button" class="hud-icon-btn" title="Attiva o disattiva l’audio" aria-label="Audio"></button>
             <button id="btn-help" type="button" class="hud-icon-btn" title="Come si gioca" aria-label="Aiuto">
               ?
             </button>
@@ -172,6 +172,17 @@
 
         <!-- TACTICAL CONTROL DOCK -->
         <aside class="tactical-dock">
+          <section id="drill-active" class="drill-active hidden" aria-label="Comandi della prova">
+            <div class="drill-active-row">
+              <strong id="drill-salvos-left" role="status"></strong>
+              <button id="btn-exit-drill" type="button" class="btn-ghost">Esci dalla prova</button>
+            </div>
+            <details id="drill-active-details" class="drill-hint">
+              <summary>Suggerimento</summary>
+              <p id="drill-active-hint"></p>
+            </details>
+          </section>
+
           <!-- PUSH YOUR LUCK: EXTRACT BANNER (appears once Objective is cleared!) -->
           <div id="extract-bar" class="extract-bar hidden">
             <div class="extract-info">
@@ -302,7 +313,92 @@
               <button id="btn-random-seed" type="button" class="btn-ghost">↻ Cambia</button>
             </div>
           </details>
+          <div class="start-mode-options">
+            <button id="btn-open-drills" type="button" class="btn-outline" aria-controls="modal-drills">Prove di detonazione</button>
+            <button id="btn-start-settings" type="button" class="btn-ghost" aria-haspopup="dialog">Impostazioni</button>
+          </div>
         </div>
+      </div>
+    </div>
+
+    <div id="modal-drills" class="modal-backdrop hidden">
+      <section class="drills-card" aria-labelledby="drills-title">
+        <header class="drills-header">
+          <img class="drills-key-art" src="./art/drills.webp" alt="" aria-hidden="true" />
+          <div>
+            <h2 id="drills-title" class="modal-title">Prove di detonazione</h2>
+            <p id="drills-summary"></p>
+          </div>
+          <button id="btn-close-drills" type="button" class="hud-icon-btn" aria-label="Torna al menu principale">✕</button>
+        </header>
+        <div id="drills-selection" class="drills-selection">
+          <div id="drill-choices" class="drill-choices"></div>
+        </div>
+        <div id="drill-result" class="drill-result hidden">
+          <p id="drill-result-detail" class="drill-result-detail"></p>
+          <dl class="drill-result-stats">
+            <div>
+              <dt>Punteggio</dt>
+              <dd id="drill-result-score"></dd>
+            </div>
+            <div id="drill-record-stat">
+              <dt id="drill-record-label">Record</dt>
+              <dd id="drill-result-record"></dd>
+            </div>
+          </dl>
+          <details id="drill-result-details" class="drill-hint">
+            <summary>Suggerimento</summary>
+            <p id="drill-result-hint"></p>
+          </details>
+          <div class="drill-result-actions">
+            <button id="btn-retry-drill" type="button" class="btn-fire">Riprova</button>
+            <button id="btn-choose-drill" type="button" class="btn-outline">Altra prova</button>
+            <button id="btn-drill-menu" type="button" class="btn-ghost">Menu principale</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div id="modal-settings" class="modal-backdrop settings-backdrop hidden">
+      <div class="modal-card settings-card">
+        <div class="modal-header">
+          <h2 class="modal-title">Impostazioni</h2>
+          <button id="btn-close-settings" type="button" class="hud-icon-btn" aria-label="Chiudi impostazioni">✕</button>
+        </div>
+        <fieldset class="settings-group">
+          <legend>Audio</legend>
+          <label class="settings-row">
+            <span class="settings-label">Silenzia audio</span>
+            <input id="settings-muted" type="checkbox" />
+          </label>
+          <div class="settings-volume">
+            <label for="settings-effects">Effetti sonori</label>
+            <output id="settings-effects-value" for="settings-effects" aria-hidden="true">100%</output>
+            <input id="settings-effects" type="range" min="0" max="100" step="1" value="100" />
+          </div>
+          <div class="settings-volume">
+            <label for="settings-ambience">Ambiente sonoro</label>
+            <output id="settings-ambience-value" for="settings-ambience" aria-hidden="true">100%</output>
+            <input id="settings-ambience" type="range" min="0" max="100" step="1" value="100" />
+          </div>
+        </fieldset>
+        <fieldset class="settings-group">
+          <legend>Visibilità e movimento</legend>
+          <label class="settings-row">
+            <span id="settings-contrast-label" class="settings-label">Contrasto alto</span>
+            <input id="settings-contrast" type="checkbox" aria-labelledby="settings-contrast-label" aria-describedby="settings-contrast-hint" />
+            <small id="settings-contrast-hint" class="settings-hint">Testi più chiari e contorni più marcati sul tabellone.</small>
+          </label>
+          <label class="settings-row">
+            <span id="settings-motion-label" class="settings-label">Movimento ridotto</span>
+            <input id="settings-motion" type="checkbox" aria-labelledby="settings-motion-label" aria-describedby="settings-motion-hint" />
+            <small id="settings-motion-hint" class="settings-hint">Riduce vibrazioni ed effetti animati. Vale anche l’impostazione del dispositivo.</small>
+          </label>
+          <div class="settings-row">
+            <span class="settings-label">Velocità detonazioni</span>
+            <button id="btn-speed" type="button" class="btn-ghost settings-speed" aria-label="Raddoppia la velocità delle detonazioni" aria-pressed="false">1×</button>
+          </div>
+        </fieldset>
       </div>
     </div>
 
@@ -359,6 +455,7 @@
           <button id="btn-replay-tutorial" type="button" class="btn-outline" style="flex:1 1 160px;font-size:13px;padding:11px 14px;">
             Guida Rapida (30s)
           </button>
+          <button id="btn-help-open-menu" type="button" class="btn-ghost">Menu principale</button>
         </div>
       </div>
     </div>
@@ -554,8 +651,13 @@
                 <div class="summary-cell-label">Codice Partita</div>
                 <div id="vic-seed" class="summary-cell-val" style="font-size:14px;color:var(--accent-cyan);">BW-0000-00</div>
               </div>
-              <button id="btn-copy-vic-seed" type="button" class="btn-ghost">Copia</button>
+              <button id="btn-copy-vic-seed" type="button" class="btn-ghost" data-copy-run-link>Copia link</button>
             </div>
+          </div>
+
+          <p class="run-link-status" data-run-link-status role="status"></p>
+          <div class="seed-bar hidden">
+            <input class="seed-input run-link-url" data-run-link-url type="text" aria-label="Link partita" readonly />
           </div>
 
           <div class="start-cta-row" style="flex-direction:column;">
@@ -607,8 +709,13 @@
                 <div class="summary-cell-label">Codice Partita</div>
                 <div id="go-seed" class="summary-cell-val" style="font-size:14px;color:var(--ink-secondary);">BW-0000-00</div>
               </div>
-              <button id="btn-copy-go-seed" type="button" class="btn-ghost">Copia</button>
+              <button id="btn-copy-go-seed" type="button" class="btn-ghost" data-copy-run-link>Copia link</button>
             </div>
+          </div>
+
+          <p class="run-link-status" data-run-link-status role="status"></p>
+          <div class="seed-bar hidden">
+            <input class="seed-input run-link-url" data-run-link-url type="text" aria-label="Link partita" readonly />
           </div>
 
           <button id="btn-restart" type="button" class="btn-fire" style="width:100%;">

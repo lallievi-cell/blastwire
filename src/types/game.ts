@@ -3,7 +3,14 @@ export type ToolId = 'dig' | 'pin' | 'sonar' | WireModuleId;
 
 export type ChassisId = 'demolisher' | 'tesla' | 'surgeon';
 
-export type ObjectiveKind = 'quota' | 'relay' | 'plate' | 'barrel' | 'omega';
+export type ObjectiveKind = 'quota' | 'relay' | 'plate' | 'barrel' | 'omega' | 'chain';
+
+export interface DrillSnapshot {
+  id: string;
+  salvosUsed: number;
+  outcome: 'playing' | 'passed' | 'retry';
+  beamMet: boolean;
+}
 
 export interface SectorObjective {
   kind: ObjectiveKind;
@@ -76,6 +83,7 @@ export interface Cell {
   barrel: boolean;
   relay?: boolean;
   relayActivated?: boolean;
+  relayOrder?: number;
   missionTarget?: boolean;
   bastionTarget: boolean;
   isMine: boolean;
@@ -153,6 +161,7 @@ export interface SectorConfig {
   anomalyText: string;
   objectiveKind?: ObjectiveKind;
   objectiveCount?: number;
+  orderedRelays?: boolean;
 }
 
 export interface RouteContract {
@@ -202,6 +211,7 @@ export interface SalvoBreakdown {
   hasPotentialChain: boolean;
   willClearQuota: boolean;
   steps: SalvoStepEstimate[];
+  longestChain?: number;
   missionImpacts?: {
     relayHits: { r: number; c: number }[];
     armorBreaks: { r: number; c: number }[];
@@ -278,6 +288,12 @@ export type DetonationEvent =
       kind: 'relay_hit';
       r: number;
       c: number;
+    }
+  | {
+      kind: 'relay_wait';
+      r: number;
+      c: number;
+      first: number;
     }
   | {
       kind: 'unscramble';
@@ -381,6 +397,7 @@ export interface GameSnapshot {
   lastWireTool: WireModuleId;
   surgicalBonusMult: number;
   tutorialMode: boolean;
+  drill?: DrillSnapshot;
   tutorialStep: number;
   shopOpen: boolean;
   shopSummary: ShopSummary | null;

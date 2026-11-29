@@ -1,0 +1,175 @@
+.settings-backdrop {
+  z-index: 76;
+}
+
+.settings-card {
+  max-width: 460px;
+  border-top-color: var(--accent-cyan);
+  color: var(--ink-primary);
+}
+
+.settings-card .modal-header {
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.settings-card .modal-header button {
+  min-width: 40px;
+  min-height: 40px;
+}
+
+.settings-group {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 12px;
+  padding: 4px 12px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  min-inline-size: 0;
+}
+
+.settings-group:last-child {
+  margin-bottom: 0;
+}
+
+.settings-group legend {
+  padding: 0 6px;
+  color: var(--accent-cyan);
+  font: 700 12px/1.35 var(--font-display);
+}
+
+.settings-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  min-height: 40px;
+  padding: 5px 0;
+}
+
+.settings-row + .settings-row {
+  border-top: 1px solid var(--line-subtle);
+}
+
+.settings-label,
+.settings-volume label {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.settings-hint {
+  grid-column: 1;
+  margin-top: 2px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.3;
+}
+
+.settings-row input[type='checkbox'] {
+  width: 21px;
+  height: 21px;
+  margin: 0;
+  accent-color: var(--accent-gold);
+}
+
+.settings-row:has(input[type='checkbox']) {
+  cursor: pointer;
+}
+
+.settings-volume {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  padding: 6px 0 2px;
+}
+
+.settings-volume output {
+  color: var(--accent-gold);
+  font: 700 12px var(--font-mono);
+}
+
+.settings-volume input {
+  width: 100%;
+  height: 32px;
+  margin: 0;
+  grid-column: 1 / -1;
+  accent-color: var(--accent-gold);
+}
+
+.settings-speed {
+  min-width: 52px;
+  min-height: 34px;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-speed[aria-pressed='true'] {
+  color: var(--accent-gold);
+  border-color: var(--accent-gold);
+}
+
+.settings-open-btn span {
+  font: 700 17px/1 system-ui, sans-serif;
+}
+
+.settings-card :is(button, input):focus-visible,
+.settings-open-btn:focus-visible {
+  outline: 2px solid var(--accent-ice);
+  outline-offset: 2px;
+}
+
+:root[data-high-contrast] {
+  --ink-primary: #fffdf8;
+  --ink-secondary: #e5ebf3;
+  --ink-muted: #c6d0dd;
+  --line-subtle: #566473;
+  --line-strong: #8a98aa;
+}
+
+:root[data-high-contrast] .grid-cell.cell-revealed {
+  background: #0b111b;
+  border-color: #8595a8;
+}
+
+:root[data-high-contrast] .grid-cell.cell-hidden {
+  border-color: #dee6ef;
+}
+
+:root[data-high-contrast] .cell-revealed .cell-num-glyph {
+  color: #fff;
+  filter: none;
+  text-shadow: none;
+}
+
+:root[data-high-contrast] .grid-cell.chord-ready {
+  border: 2px dashed #aaffc3;
+}
+
+:root[data-high-contrast] .grid-cell.over-flagged {
+  border: 2px double #ff9a7e;
+}
+
+:root[data-high-contrast] .grid-cell.cell-relay {
+  border: 2px dashed #a6f0ff;
+}
+
+:root[data-high-contrast] .grid-cell.cell-relay-charged {
+  border: 2px solid #aaffc3;
+}
+
+:root[data-reduce-motion='true'] .grid-cell::before,
+:root[data-reduce-motion='true'] :is(
+  .arena-backdrop-wash, .board-wrapper, .grid-cell,
+  .cell-emp-mark, .board-flash, .combo-callout, .mission-card, .seq-chip, .quota-fill, .quota-est,
+  .detonate-btn.armed, .btn-tut-target, .relic-pill.pop, .relic-pop-float, .armory-tab-pip.pulse, .relic-foil-sheen
+) {
+  animation: none;
+  transition: none;
+}
+
+@media (max-width: 560px) {
+  .settings-card {
+    padding: 14px;
+  }
+}

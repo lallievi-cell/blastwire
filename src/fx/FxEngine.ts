@@ -1,7 +1,7 @@
 import { computeArcNetwork } from '../engine/DetonationResolver';
 import type { Cell, GameSnapshot, WireModuleId } from '../types/game';
 import { getModuleStats, MODULES } from '../data/modules';
-import { REDUCED_MOTION_QUERY } from './motion';
+import { watchReducedMotion } from './motion';
 
 interface CellGeometry {
   x: number;
@@ -30,15 +30,24 @@ interface Shockwave {
   alpha: number;
   lineWidth: number;
   color: string;
+  relay?: boolean;
 }
 
+type BeamStyle = 'arc' | 'prism' | 'cross' | 'omega';
+type BeamPoint = { x: number; y: number };
+
 interface Beam {
-  points: { x: number; y: number }[];
-  color: string;
-  jagged: boolean;
+  points: BeamPoint[];
+  style: BeamStyle;
   life: number;
-  decay: number;
 }
+
+const BEAM_COLORS: Record<BeamStyle, [glow: string, core: string]> = {
+  arc: ['#43c7e8', '#e4fcff'],
+  prism: ['#b490ff', '#fbf1ff'],
+  cross: ['#ff7b42', '#fff4cf'],
+  omega: ['#ff4d52', '#fff1ec'],
+};
 
 interface Popup {
   x: number;
@@ -77,6 +86,34 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
+function drawDiamond(ctx: CanvasRenderingContext2D, { x, y }: BeamPoint, size: number): void {
+  ctx.beginPath();
+  ctx.moveTo(x, y - size);
+  ctx.lineTo(x + size, y);
+  ctx.lineTo(x, y + size);
+  ctx.lineTo(x - size, y);
+  ctx.closePath();
+}
+
+function drawCrossTip(
+  ctx: CanvasRenderingContext2D,
+  from: BeamPoint,
+  to: BeamPoint,
+  size: number,
+): void {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const length = Math.hypot(dx, dy);
+  if (length === 0) return;
+  const ux = dx / length;
+  const uy = dy / length;
+  ctx.beginPath();
+  ctx.moveTo(to.x - ux * size - uy * size, to.y - uy * size + ux * size);
+  ctx.lineTo(to.x, to.y);
+  ctx.lineTo(to.x - ux * size + uy * size, to.y - uy * size - ux * size);
+  ctx.stroke();
+}
+
 export class FxEngine {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D | null;
@@ -86,7 +123,7 @@ export class FxEngine {
   private getState: () => GameSnapshot;
   private getHovered: () => { r: number; c: number } | null;
 
-  private readonly motion = window.matchMedia(REDUCED_MOTION_QUERY);
+  private readonly motion = watchReducedMotion();
   private readonly listeners = new AbortController();
   private resizeObserver: ResizeObserver | null = null;
   private preview: ReturnType<FxEngine['buildPreview']> | null = null;
@@ -246,39 +283,45 @@ export class FxEngine {
     c1: number,
     r2: number,
     c2: number,
-    style: 'arc' | 'prism' | 'cross' | 'omega',
+    style: BeamStyle,
   ): void {
     if (!this.ctx || document.hidden) return;
     const p1 = this.getCenter(r1, c1);
     const p2 = this.getCenter(r2, c2);
-    const color =
-      style === 'prism'
-        ? '#e0f2fe'
-        : style === 'arc'
-          ? '#58c4dc'
-          : style === 'omega'
-            ? '#ff4d2e'
-            : '#ff6b4a';
-    const jagged = !this.motion.matches && (style === 'arc' || style === 'prism');
-    const points = [{ x: p1.x, y: p1.y }];
-    if (jagged) {
-      const steps = 8;
-      const variation = Math.min(12, p1.size * 0.24);
+    const points: BeamPoint[] = [p1];
+    if (style === 'arc') {
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
+      const distance = Math.hypot(dx, dy);
+      if (distance === 0) return;
+      const steps = Math.max(4, Math.min(9, Math.round(distance / 15)));
+      const variation = Math.min(6, p1.size * (this.motion.matches ? 0.1 : 0.16));
       for (let s = 1; s < steps; s++) {
         const f = s / steps;
+        const offset = variation * (s % 2 === 0 ? -0.72 : 1);
         points.push({
-          x: p1.x + (p2.x - p1.x) * f + (Math.random() - 0.5) * variation,
-          y: p1.y + (p2.y - p1.y) * f + (Math.random() - 0.5) * variation,
+          x: p1.x + dx * f - (dy / distance) * offset,
+          y: p1.y + dy * f + (dx / distance) * offset,
         });
       }
     }
-    points.push({ x: p2.x, y: p2.y });
-    this.beams.push({
-      points,
-      color,
-      jagged,
-      life: this.motion.matches ? 0.68 : 1,
-      decay: 0.028,
+    points.push(p2);
+    this.beams.push({ points, style, life: 1 });
+    this.requestFrame();
+  }
+
+  spawnRelayPulse(r: number, c: number): void {
+    if (!this.ctx || document.hidden) return;
+    const { x, y, size } = this.getCenter(r, c);
+    this.shockwaves.push({
+      x,
+      y,
+      radius: size * 0.46,
+      maxRadius: size * (this.motion.matches ? 0.46 : 0.62),
+      alpha: 0.95,
+      lineWidth: 2.4,
+      color: '#94ffd5',
+      relay: true,
     });
     this.requestFrame();
   }
@@ -444,6 +487,7 @@ export class FxEngine {
 
     const { wired, barrels, segments, hover, ghost, ghostSegments, sonar } = preview;
     const t = this.motion.matches ? 0 : ts / 1000;
+    const highContrast = document.documentElement.hasAttribute('data-high-contrast');
     const rows = snap.board.length;
     const cols = snap.board[0]?.length ?? 0;
     const ampRadius = snap.relics.includes('thermal_amp') ? 2 : 1;
@@ -487,6 +531,9 @@ export class FxEngine {
         ctx.moveTo(p0.x, p0.y);
         ctx.lineTo(pe.x, pe.y);
         ctx.stroke();
+        ctx.setLineDash([]);
+        drawCrossTip(ctx, p0, pe, Math.min(9, pe.size * 0.24));
+        ctx.setLineDash(dash);
       }
     };
 
@@ -510,26 +557,33 @@ export class FxEngine {
     // B. Existing Cross sightlines (wall-stopped)
     for (const w of wired) {
       if (w.wire !== 'cross') continue;
-      drawCrossRays(w.r, w.c, 'rgba(255, 93, 71, 0.62)', 2.2, [5, 4], true);
+      drawCrossRays(
+        w.r, w.c, highContrast ? '#ffb06b' : 'rgba(255, 147, 86, 0.78)',
+        highContrast ? 3 : 2.2, [5, 4], true,
+      );
     }
 
     // C. Existing Arc + Prism 90° deflected network (wall-aware)
     for (const seg of segments) {
       const pa = this.getCenter(seg.from.r, seg.from.c);
       const pb = this.getCenter(seg.to.r, seg.to.c);
-      ctx.strokeStyle = seg.isDeflected
-        ? 'rgba(224, 242, 254, 0.92)'
-        : 'rgba(88, 196, 220, 0.88)';
-      ctx.shadowColor = seg.isDeflected ? '#bae6fd' : '#58c4dc';
-      ctx.shadowBlur = 7;
-      ctx.lineWidth = seg.isDeflected ? 2.4 : 2.6;
-      ctx.setLineDash(seg.isDeflected ? [4, 4] : [7, 4]);
+      const [glow, core] = BEAM_COLORS[seg.isDeflected ? 'prism' : 'arc'];
+      ctx.strokeStyle = highContrast ? core : glow;
+      ctx.shadowColor = glow;
+      ctx.shadowBlur = highContrast || this.motion.matches ? 0 : 6;
+      ctx.lineWidth = highContrast ? 3 : 2.4;
+      ctx.setLineDash(seg.isDeflected ? [10, 4, 2, 4] : [5, 4]);
       ctx.lineDashOffset = -t * 30;
       ctx.beginPath();
       ctx.moveTo(pa.x, pa.y);
       ctx.lineTo(pb.x, pb.y);
       ctx.stroke();
       ctx.shadowBlur = 0;
+      if (seg.isDeflected) {
+        ctx.setLineDash([]);
+        drawDiamond(ctx, pa, Math.min(8, pa.size * 0.21));
+        ctx.stroke();
+      }
     }
 
     // C2. Gas Barrel 3x3 Blast Zone Preview (when chain-armed, hovered, or tapped!)
@@ -586,15 +640,17 @@ export class FxEngine {
         ctx.fill();
         ctx.stroke();
       } else if (tool === 'cross') {
-        drawCrossRays(ghost.r, ghost.c, 'rgba(255, 93, 71, 0.48)', 2, [3, 4], false);
+        drawCrossRays(
+          ghost.r, ghost.c, highContrast ? '#ffcf9f' : 'rgba(255, 147, 86, 0.58)',
+          highContrast ? 2.8 : 2, [3, 4], false,
+        );
       }
 
       for (const seg of ghostSegments) {
         const pa = this.getCenter(seg.from.r, seg.from.c);
         const pb = this.getCenter(seg.to.r, seg.to.c);
-        ctx.strokeStyle = seg.isDeflected
-          ? 'rgba(224, 242, 254, 0.55)'
-          : 'rgba(88, 196, 220, 0.55)';
+        const [glow, core] = BEAM_COLORS[seg.isDeflected ? 'prism' : 'arc'];
+        ctx.strokeStyle = highContrast ? core : `${glow}aa`;
         ctx.lineWidth = 2;
         ctx.setLineDash([4, 5]);
         ctx.lineDashOffset = 0;
@@ -644,21 +700,25 @@ export class FxEngine {
     this.drawTacticalPreviews(ctx, snap, preview, ts);
 
     // Beams
+    const highContrast = document.documentElement.hasAttribute('data-high-contrast');
+    const reduced = this.motion.matches;
     for (let i = this.beams.length - 1; i >= 0; i--) {
       const b = this.beams[i];
-      b.life -= b.decay * frames;
+      b.life -= 0.035 * frames;
       if (b.life <= 0) {
         this.beams.splice(i, 1);
         continue;
       }
       ctx.save();
-      ctx.globalAlpha = Math.max(0, b.life);
-
-      ctx.strokeStyle = b.color;
-      ctx.shadowColor = b.color;
-      ctx.shadowBlur = this.motion.matches ? 0 : 14;
-      ctx.lineWidth = this.motion.matches ? 4 : b.jagged ? 5.2 : 7.5;
-      ctx.lineCap = 'round';
+      ctx.globalAlpha = Math.min(1, b.life * 1.6);
+      const [glow, core] = BEAM_COLORS[b.style];
+      const from = b.points[0];
+      const to = b.points[b.points.length - 1];
+      ctx.strokeStyle = highContrast ? '#121015' : glow;
+      ctx.shadowColor = glow;
+      ctx.shadowBlur = reduced || highContrast ? 0 : 9;
+      ctx.lineWidth = b.style === 'cross' ? 8 : 5.5;
+      ctx.lineCap = b.style === 'cross' ? 'butt' : 'round';
       ctx.beginPath();
       ctx.moveTo(b.points[0].x, b.points[0].y);
       for (let j = 1; j < b.points.length; j++) {
@@ -667,10 +727,19 @@ export class FxEngine {
       }
       ctx.stroke();
 
-      ctx.strokeStyle = '#ffffff';
+      ctx.strokeStyle = core;
       ctx.shadowBlur = 0;
-      ctx.lineWidth = b.jagged ? 2 : 2.8;
+      ctx.lineWidth = highContrast ? 3 : 1.9;
+      if (b.style === 'prism') ctx.setLineDash([9, 4, 2, 4]);
       ctx.stroke();
+
+      ctx.setLineDash([]);
+      if (b.style === 'prism') {
+        drawDiamond(ctx, from, 6);
+        ctx.stroke();
+      } else if (b.style === 'cross') {
+        drawCrossTip(ctx, from, to, 8);
+      }
 
       ctx.restore();
     }
@@ -679,7 +748,7 @@ export class FxEngine {
     for (let i = this.shockwaves.length - 1; i >= 0; i--) {
       const s = this.shockwaves[i];
       s.radius += (s.maxRadius - s.radius) * (1 - 0.78 ** frames);
-      s.alpha -= 0.045 * frames;
+      s.alpha -= (s.relay ? 0.032 : 0.045) * frames;
       if (s.alpha <= 0) {
         this.shockwaves.splice(i, 1);
         continue;
@@ -688,8 +757,13 @@ export class FxEngine {
       ctx.globalAlpha = s.alpha;
       ctx.strokeStyle = s.color;
       ctx.lineWidth = s.lineWidth;
-      ctx.beginPath();
-      ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
+      if (s.relay) {
+        drawDiamond(ctx, { x: s.x, y: s.y }, s.radius);
+        ctx.setLineDash([6, 3]);
+      } else {
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
+      }
       ctx.stroke();
       ctx.restore();
     }

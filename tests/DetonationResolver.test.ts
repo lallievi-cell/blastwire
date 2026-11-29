@@ -106,6 +106,7 @@ describe('DetonationResolver & Fair Estimator', () => {
     expect(blasts.map((event) => event.salvoMult)).toEqual([1, 1.55, 2.1]);
     expect(estimate.totalPoints).toBe(result.salvoPoints);
     expect(estimate.steps[1].chainMult).toBe(2.1);
+    expect(estimate.longestChain).toBe(result.longestChain);
   });
 
   it('gives physically connected barrels the same origin and independent barrels separate origins', () => {
@@ -152,6 +153,34 @@ describe('DetonationResolver & Fair Estimator', () => {
     const locked = resolveDetonation(board, wires, ctx);
     expect(locked.events.some((event) => event.kind === 'omega_shield_break')).toBe(false);
     expect(locked.endBoardSnapshot[3][3].omegaShield).toBe(true);
+  });
+
+  it('activates ordered relays only when their wave arrives in order', () => {
+    const board = createEmptyBoard(5, 5);
+    Object.assign(board[2][2], { isMine: true, wire: 'cross', wireOrder: 1 });
+    Object.assign(board[2][1], { relay: true, relayOrder: 2 });
+    Object.assign(board[2][3], { relay: true, relayOrder: 1 });
+    const ctx = makeCtx();
+    const wires = getWiredCells(board);
+
+    const forecast = estimateSalvo(board, wires, ctx);
+    const result = resolveDetonation(board, wires, ctx);
+    expect(forecast.missionImpacts?.relayHits).toEqual([{ r: 2, c: 3 }]);
+    expect(result.events).toContainEqual({ kind: 'relay_wait', r: 2, c: 1, first: 1 });
+    expect(result.endBoardSnapshot[2][1].relayActivated).not.toBe(true);
+    expect(result.endBoardSnapshot[2][3].relayActivated).toBe(true);
+
+    const followup = result.endBoardSnapshot;
+    expect(followup[2][1].crater).toBe(true);
+    Object.assign(followup[0][1], { isMine: true, wire: 'cross', wireOrder: 1 });
+    const followupWires = getWiredCells(followup);
+    expect(estimateSalvo(followup, followupWires, ctx).missionImpacts?.relayHits).toEqual([{ r: 2, c: 1 }]);
+    expect(resolveDetonation(followup, followupWires, ctx).endBoardSnapshot[2][1].relayActivated).toBe(true);
+
+    board[2][1].relayOrder = 1;
+    board[2][3].relayOrder = 2;
+    expect(estimateSalvo(board, wires, ctx).missionImpacts?.relayHits).toEqual([{ r: 2, c: 1 }, { r: 2, c: 3 }]);
+    expect(resolveDetonation(board, wires, ctx).events.filter((event) => event.kind === 'relay_hit')).toHaveLength(2);
   });
 
   it('does not bypass Omega’s shield using three separate manual detonations', () => {

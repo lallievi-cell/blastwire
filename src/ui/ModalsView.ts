@@ -11,7 +11,8 @@ import {
   type TileGuideId,
 } from '../data/tileGuide';
 import { generateReadableSeed } from '../engine/prng';
-import { REDUCED_MOTION_QUERY } from '../fx/motion';
+import { createRunLink } from '../engine/RunLink';
+import { watchReducedMotion } from '../fx/motion';
 import type {
   ChassisId,
   GameSnapshot,
@@ -33,6 +34,8 @@ export interface ModalCallbacks {
   onStartGame: (seed: string) => void;
   onResumeRun: () => void;
   onStartTutorial: () => void;
+  onOpenDrills: () => void;
+  onOpenMenu: () => void;
   onOpenTileGuideFromHelp: () => void;
   onDraftRelic: (id: RelicId) => void;
   onSkipRelic: () => void;
@@ -43,7 +46,6 @@ export interface ModalCallbacks {
   onNextSector: () => void;
   onContinueEndless: () => void;
   onRestart: () => void;
-  onCopySeed: (seed: string) => void;
 }
 
 type ArmoryTab = 'potenzia' | 'scorta' | 'percorso';
@@ -63,6 +65,7 @@ const SUPPLY_ACCENT: Record<ShopUpgradeId, string> = {
 
 export class ModalsView {
   private modalStart = document.getElementById('modal-start')!;
+  private modalDrills = document.getElementById('modal-drills')!;
   private startBestBox = document.getElementById('start-best-box')!;
   private startBestVal = document.getElementById('start-best-val')!;
   private chassisGrid = document.getElementById('start-chassis-grid')!;
@@ -115,6 +118,7 @@ export class ModalsView {
   private vicSeed = document.getElementById('vic-seed')!;
 
   private modalGameOver = document.getElementById('modal-gameover')!;
+  private modalSettings = document.getElementById('modal-settings')!;
   private goReason = document.getElementById('gameover-reason')!;
   private goSector = document.getElementById('go-sector')!;
   private goScore = document.getElementById('go-total-score')!;
@@ -125,13 +129,14 @@ export class ModalsView {
   private callbacks: ModalCallbacks;
   private selectedChassis: ChassisId = 'demolisher';
   private activeArmoryTab: ArmoryTab = 'potenzia';
-  private lastSeedShown = '';
-  private reducedMotion = window.matchMedia(REDUCED_MOTION_QUERY);
+  private readonly reducedMotion = watchReducedMotion();
 
-  constructor(callbacks: ModalCallbacks, initialChassis: ChassisId) {
+  constructor(callbacks: ModalCallbacks, initialChassis: ChassisId, initialSeed?: string) {
     this.callbacks = callbacks;
     this.selectedChassis = initialChassis;
-    this.seedInput.value = generateReadableSeed();
+    this.seedInput.value = initialSeed ?? generateReadableSeed();
+    const seedDetails = this.seedInput.closest('details');
+    if (initialSeed && seedDetails) seedDetails.open = true;
 
     this.seedRandomBtn.addEventListener('click', () => {
       this.seedInput.value = generateReadableSeed();
@@ -149,8 +154,18 @@ export class ModalsView {
       this.callbacks.onStartTutorial();
     });
 
+    document.getElementById('btn-open-drills')!.addEventListener('click', () => {
+      this.hideStartModal();
+      this.callbacks.onOpenDrills();
+    });
+
     document.getElementById('btn-close-help')!.addEventListener('click', () => {
       this.modalHelp.classList.add('hidden');
+    });
+
+    document.getElementById('btn-help-open-menu')!.addEventListener('click', () => {
+      this.modalHelp.classList.add('hidden');
+      this.callbacks.onOpenMenu();
     });
 
     document.getElementById('btn-help-open-tiles')!.addEventListener('click', () => {
@@ -201,19 +216,19 @@ export class ModalsView {
       this.showStartModal();
     });
 
-    document.getElementById('btn-copy-vic-seed')!.addEventListener('click', () => {
-      this.callbacks.onCopySeed(this.lastSeedShown);
-    });
-
-    document.getElementById('btn-copy-go-seed')!.addEventListener('click', () => {
-      this.callbacks.onCopySeed(this.lastSeedShown);
-    });
+    for (const modal of [this.modalVictory, this.modalGameOver]) {
+      modal.querySelector('[data-copy-run-link]')!.addEventListener('click', () => {
+        void this.copyRunLink(modal);
+      });
+    }
 
     this.renderSpecialistCards();
     this.animateCardIn(this.modalStart.querySelector('.start-card')!);
     manageModalFocus(document.getElementById('app')!, [
+      { element: this.modalSettings, label: 'Impostazioni', initialFocus: '#btn-close-settings', dismissible: true },
       { element: this.modalTiles, label: 'Guida alle caselle', initialFocus: '#btn-close-tiles', dismissible: true },
       { element: this.modalHelp, label: 'Come si gioca', initialFocus: '#btn-close-help', dismissible: true },
+      { element: this.modalDrills, label: 'Prove di detonazione', initialFocus: '.drill-choice, #btn-retry-drill' },
       { element: this.modalStart, label: 'Menu di Blastwire', initialFocus: '#btn-resume-run:not(.hidden), #btn-start-game' },
       { element: this.modalShop, label: 'Arsenale', initialFocus: '#tab-btn-potenzia' },
       { element: this.modalVictory, label: 'Campagna completata', initialFocus: '#btn-endless' },
@@ -253,6 +268,8 @@ export class ModalsView {
   isAnyModalOpen(): boolean {
     return (
       !this.modalStart.classList.contains('hidden') ||
+      !this.modalSettings.classList.contains('hidden') ||
+      !this.modalDrills.classList.contains('hidden') ||
       !this.modalShop.classList.contains('hidden') ||
       !this.modalVictory.classList.contains('hidden') ||
       !this.modalGameOver.classList.contains('hidden') ||
@@ -671,7 +688,7 @@ export class ModalsView {
   }
 
   showVictory(snap: GameSnapshot): void {
-    this.lastSeedShown = snap.seed;
+    this.setRunLink(this.modalVictory, snap);
     this.vicScore.textContent = String(snap.totalScore);
     this.vicChain.textContent = String(snap.maxChain);
     this.vicSeed.textContent = snap.seed;
@@ -680,7 +697,7 @@ export class ModalsView {
   }
 
   showGameOver(snap: GameSnapshot): void {
-    this.lastSeedShown = snap.seed;
+    this.setRunLink(this.modalGameOver, snap);
     this.goReason.textContent = snap.gameOverReason;
     this.goSector.textContent = String(snap.sector);
     this.goScore.textContent = String(snap.totalScore);
@@ -689,6 +706,38 @@ export class ModalsView {
     this.goSeed.textContent = snap.seed;
     this.modalGameOver.classList.remove('hidden');
     this.animateCardIn(this.modalGameOver.querySelector('.modal-card'));
+  }
+
+  private setRunLink(modal: HTMLElement, snap: GameSnapshot): void {
+    const input = modal.querySelector<HTMLInputElement>('[data-run-link-url]')!;
+    input.value = createRunLink(window.location.href, snap);
+    input.parentElement!.classList.add('hidden');
+    modal.querySelector('[data-run-link-status]')!.textContent = '';
+  }
+
+  private async copyRunLink(modal: HTMLElement): Promise<void> {
+    const input = modal.querySelector<HTMLInputElement>('[data-run-link-url]')!;
+    const status = modal.querySelector('[data-run-link-status]')!;
+    const url = input.value;
+    if (!url) return;
+
+    let copied = false;
+    try {
+      if (navigator.clipboard) {
+        await navigator.clipboard.writeText(url);
+        copied = true;
+      }
+    } catch {
+      // The result modal provides a selectable link when clipboard access is unavailable.
+    }
+    if (modal.classList.contains('hidden') || input.value !== url) return;
+
+    input.parentElement!.classList.toggle('hidden', copied);
+    status.textContent = copied ? 'Link copiato.' : 'Copia il link selezionato.';
+    if (!copied) {
+      input.focus();
+      input.select();
+    }
   }
 }
 

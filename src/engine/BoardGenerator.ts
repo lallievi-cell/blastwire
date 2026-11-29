@@ -334,10 +334,19 @@ function placeMissionTargets(
   function selectTargets(mines: Set<Cell>): Cell[] | undefined {
     const offers = candidates.map((cell) => ({ cell, sources: findCrossSources(board, cell, mines) }));
     offers.sort((a, b) => b.sources.length - a.sources.length);
-    const selected: typeof offers = [];
-    for (const offer of offers) {
-      const sourceOptions = [...selected.map(({ sources }) => sources), offer.sources];
-      if (hasDistinctSources(sourceOptions)) selected.push(offer);
+    const separate = (kind === 'plate' && cfg.anomaly === 'bastion') || cfg.orderedRelays;
+
+    for (const [index, first] of offers.entries()) {
+      if (first.sources.length === 0) break;
+      const selected = [first];
+      for (const offer of offers.slice(index + 1)) {
+        if (selected.length === required) break;
+        if (separate && selected.some(({ cell }) => (
+          Math.abs(cell.r - offer.cell.r) + Math.abs(cell.c - offer.cell.c) <= 2 * STARTER_CROSS_RANGE
+        ))) continue;
+        const sourceOptions = [...selected.map(({ sources }) => sources), offer.sources];
+        if (hasDistinctSources(sourceOptions)) selected.push(offer);
+      }
       if (selected.length === required) return selected.map(({ cell }) => cell);
     }
     return undefined;
@@ -345,13 +354,14 @@ function placeMissionTargets(
 
   const selected = selectTargets(visibleMines) ?? selectTargets(allMines);
   if (!selected) return false;
-  for (const target of selected) {
+  for (const [index, target] of selected.entries()) {
     if (kind === 'plate') {
       target.armored = true;
       target.missionTarget = true;
     } else {
       target.relay = true;
       target.relayActivated = false;
+      if (cfg.orderedRelays) target.relayOrder = index + 1;
     }
   }
   return true;

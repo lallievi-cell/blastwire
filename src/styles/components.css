@@ -801,6 +801,18 @@
   text-transform: uppercase;
 }
 
+.run-link-status {
+  color: var(--ink-secondary);
+  font-size: 0.82rem;
+}
+
+.run-link-status:empty { position: absolute; }
+
+.run-link-url {
+  text-transform: none;
+  letter-spacing: normal;
+}
+
 /* ==================== STANDARD & CINEMATIC MODALS ==================== */
 .modal-card {
   width: 100%;

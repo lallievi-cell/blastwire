@@ -7,9 +7,10 @@ Play it: https://lallievi-cell.github.io/blastwire/
 ## Play
 
 - **Build a chain reaction.** Use Fulmine to cross an open line, Specchio to turn a beam, Croce to hit several directions, and Boost to amplify nearby charges that fire after it. The salvo preview assumes your charges are on mines and keeps the outcome of hidden secondary reactions unknown.
-- **Choose a contract.** Activate relays, chain marked barrels, or breach plates. Il Bastione armors threatened tiles during play. Omega stays protected until both power relays are active. Clear all six sectors to reach Endless.
+- **Master the four drills.** Practice a single salvo at a time on hand-built boards, from reaching two relays with a Croce to bending a beam or routing a chain around a pillar. Successful runs earn separate local records.
+- **Choose a contract.** Activate relays, chain marked barrels, or breach plates. Il Bastione armors threatened tiles during play, and Tempesta Radio requires the A relay before B. Omega stays protected until both power relays are active. Clear all six sectors to reach Endless.
 - **Choose an arsenal.** Bruto, Volt, and Ombra start with different supplies. Between sectors, draft relics, upgrade modules, and choose a route with its own objective and resupply.
-- **Play with a mouse, touch, or keyboard.** Move on the grid with the arrow keys and use Enter to apply the selected tool. `Z` undoes the last wire and `R` reverses the order. The game follows your reduced-motion preference and saves your active campaign locally.
+- **Play with a mouse, touch, or keyboard.** Move on the grid with the arrow keys and use Enter to apply the selected tool. `Z` undoes the last wire and `R` reverses the order. Adjust effect and ambience volumes, reduce motion, and raise board contrast in Impostazioni. The campaign saves locally. A shared link carries the seed and specialist so another player can start the same run.
 
 ## Development
 ```bash

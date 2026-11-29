@@ -70,9 +70,9 @@ const CAMPAIGN_SECTORS: SectorConfig[] = [
     objectiveKind: 'plate',
     isBoss: true,
     bossName: 'BOSS · IL BASTIONE',
-    bossRuleText: 'Distruggi le piastre contrassegnate. Ogni 4 scavi o scansioni blinda le caselle col mirino.',
-    bastionInterval: 4,
-    anomalyText: 'BOSS · Blinda le caselle col mirino ogni 4 scavi',
+    bossRuleText: 'Distruggi le piastre contrassegnate. Dopo 3 scavi, scansioni o salve il Bastione corazza le celle nel mirino.',
+    bastionInterval: 3,
+    anomalyText: 'BOSS · I mirini si chiudono dopo 3 azioni',
   },
   {
     sector: 4,
@@ -107,6 +107,7 @@ const CAMPAIGN_SECTORS: SectorConfig[] = [
     hotspots: 4,
     anomaly: 'scramble',
     objectiveKind: 'relay',
+    orderedRelays: true,
     isBoss: false,
     anomalyText: 'I numeri "?" si sbloccano con qualsiasi esplosione',
   },
@@ -179,13 +180,13 @@ export function getSectorConfig(
       bossRuleText: isOmega
         ? 'Carica i relè e distruggi il Nucleo a 2 fasi.'
         : isBastion
-          ? 'Ogni 4 scavi o scansioni blinda le caselle col mirino.'
+          ? 'Ogni 3 scavi, scansioni o salve blinda le caselle nel mirino.'
           : undefined,
-      bastionInterval: isBastion ? 4 : undefined,
+      bastionInterval: isBastion ? 3 : undefined,
       anomalyText: isOmega
         ? `Abisso ${sectorNum} · Nucleo Omega a 2 fasi`
         : isBastion
-          ? `Abisso ${sectorNum} · Bastione ogni 4 scavi`
+          ? `Abisso ${sectorNum} · Bastione ogni 3 azioni`
           : `Abisso ${sectorNum} · Tempesta EMP + Barili`,
     };
   }
@@ -225,6 +226,10 @@ const OBJECTIVE_COPY: Record<ObjectiveKind, { title: string; description: string
     title: 'Abbatti il Nucleo Omega',
     description: 'Carica i due relè, poi distruggi il Nucleo.',
   },
+  chain: {
+    title: 'Costruisci una catena',
+    description: 'Innesca più esplosioni con una singola miccia.',
+  },
 };
 
 export function createSectorObjective(config: SectorConfig): SectorObjective {
@@ -232,7 +237,13 @@ export function createSectorObjective(config: SectorConfig): SectorObjective {
   const required = kind === 'quota'
     ? config.target
     : (config.objectiveCount ?? 2) + (kind === 'omega' ? 1 : 0);
-  return { ...OBJECTIVE_COPY[kind], kind, progress: 0, required, complete: false };
+  const copy = kind === 'relay' && config.orderedRelays
+    ? {
+        title: 'Riattiva la rete EMP',
+        description: 'Colpisci il relè A prima del relè B. Puoi collegarli nella stessa salva.',
+      }
+    : OBJECTIVE_COPY[kind];
+  return { ...copy, kind, progress: 0, required, complete: false };
 }
 
 const ROUTE_TEMPLATES: Omit<RouteContract, 'id'>[] = [
@@ -303,15 +314,16 @@ export function rollRouteContracts(
   rng: SeededRng,
 ): RouteContract[] {
   if (getSectorConfig(nextSector).isBoss) return [];
-  const pool = nextSector === 2
-    ? rng.shuffle(ROUTE_TEMPLATES.filter((tpl) => tpl.objectiveKind !== 'plate'))
-    : rng.shuffle([...ROUTE_TEMPLATES]);
-  const first = pool[0];
-  const second = pool.find((tpl) => tpl.objectiveKind !== first.objectiveKind)!;
-  return [first, second].map((tpl, idx) => ({
-    ...tpl,
-    id: `route-${nextSector}-${idx}`,
-    objectiveTitle: OBJECTIVE_COPY[tpl.objectiveKind!].title,
-    objectiveDescription: OBJECTIVE_COPY[tpl.objectiveKind!].description,
+  const pool = rng.shuffle(ROUTE_TEMPLATES.filter((tpl) => {
+    if (nextSector === 2) return tpl.objectiveKind !== 'plate';
+    if (nextSector === 5) return tpl.objectiveKind === 'relay';
+    return true;
   }));
+  const first = pool[0];
+  const second = nextSector === 5 ? pool[1] : pool.find((tpl) => tpl.objectiveKind !== first.objectiveKind)!;
+  return [first, second].map((tpl, idx) => {
+    const route = { ...tpl, id: `route-${nextSector}-${idx}` };
+    const objective = createSectorObjective(getSectorConfig(nextSector, route));
+    return { ...route, objectiveTitle: objective.title, objectiveDescription: objective.description };
+  });
 }

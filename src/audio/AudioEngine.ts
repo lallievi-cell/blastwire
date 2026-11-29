@@ -1,5 +1,5 @@
 import * as Tone from 'tone';
-import { REDUCED_MOTION_QUERY } from '../fx/motion';
+import { watchReducedMotion } from '../fx/motion';
 import type { WireModuleId } from '../types/game';
 
 type WireCue = WireModuleId | 'pin' | 'unwire' | 'buy';
@@ -28,6 +28,8 @@ const BEAM_NOTES = {
 
 interface AudioGraph {
   master: Tone.Gain;
+  effectsGain: Tone.Gain;
+  ambienceGain: Tone.Gain;
   click: Tone.PolySynth;
   blast: Tone.PolySynth<Tone.MembraneSynth>;
   crunch: Tone.NoiseSynth;
@@ -41,9 +43,11 @@ export class AudioEngine {
   private graph: AudioGraph | null = null;
   private initialization: Promise<void> | null = null;
   private pendingCue: { play: (graph: AudioGraph) => void; until: number } | null = null;
+  private effectsVolume = 1;
+  private ambienceVolume = 1;
   private tension = 0;
   private appliedTension = -1;
-  private readonly motion = window.matchMedia(REDUCED_MOTION_QUERY);
+  private readonly motion = watchReducedMotion();
 
   constructor(private muted = false) {
     document.addEventListener('visibilitychange', () => {
@@ -61,6 +65,14 @@ export class AudioEngine {
     if (next) this.pendingCue = null;
     this.updateMaster();
     if (!next) void this.init();
+  }
+
+  setVolumes(effects: number, ambience: number): void {
+    this.effectsVolume = Number.isFinite(effects) ? Math.max(0, Math.min(1, effects)) : 1;
+    this.ambienceVolume = Number.isFinite(ambience) ? Math.max(0, Math.min(1, ambience)) : 1;
+    if (this.effectsVolume === 0) this.pendingCue = null;
+    this.graph?.effectsGain.gain.rampTo(this.effectsVolume, 0.055);
+    this.graph?.ambienceGain.gain.rampTo(this.ambienceVolume, 0.055);
   }
 
   init(): Promise<void> {
@@ -100,11 +112,13 @@ export class AudioEngine {
       release: 0.16,
     });
     master.chain(compressor, new Tone.Limiter(-2), Tone.getDestination());
+    const effectsGain = new Tone.Gain(this.effectsVolume).connect(master);
+    const ambienceGain = new Tone.Gain(this.ambienceVolume).connect(master);
 
     const click = new Tone.PolySynth(Tone.Synth, {
       oscillator: { type: 'triangle' },
       envelope: { attack: 0.002, decay: 0.047, sustain: 0, release: 0.025 },
-    }).connect(master);
+    }).connect(effectsGain);
     click.maxPolyphony = 10;
     click.volume.value = -13;
 
@@ -113,11 +127,11 @@ export class AudioEngine {
       octaves: 4.8,
       oscillator: { type: 'sine' },
       envelope: { attack: 0.003, decay: 0.24, sustain: 0.02, release: 0.14 },
-    }).connect(master);
+    }).connect(effectsGain);
     blast.maxPolyphony = 5;
     blast.volume.value = -7;
 
-    const noiseFilter = new Tone.Filter(1100, 'bandpass').connect(master);
+    const noiseFilter = new Tone.Filter(1100, 'bandpass').connect(effectsGain);
     const crunch = new Tone.NoiseSynth({
       noise: { type: 'brown' },
       envelope: { attack: 0.003, decay: 0.11, sustain: 0, release: 0.045 },
@@ -127,23 +141,25 @@ export class AudioEngine {
     const harmonic = new Tone.PolySynth(Tone.Synth, {
       oscillator: { type: 'triangle' },
       envelope: { attack: 0.006, decay: 0.115, sustain: 0.02, release: 0.08 },
-    }).connect(master);
+    }).connect(effectsGain);
     harmonic.maxPolyphony = 16;
     harmonic.volume.value = -17;
 
     const chord = new Tone.PolySynth(Tone.Synth, {
       oscillator: { type: 'sine' },
       envelope: { attack: 0.014, decay: 0.19, sustain: 0.13, release: 0.34 },
-    }).connect(master);
+    }).connect(effectsGain);
     chord.maxPolyphony = 14;
     chord.volume.value = -12;
 
-    const droneGain = new Tone.Gain(0).connect(master);
+    const droneGain = new Tone.Gain(0).connect(ambienceGain);
     const droneFilter = new Tone.Filter(90, 'lowpass').connect(droneGain);
     const drone = new Tone.Oscillator(55, 'triangle').connect(droneFilter);
     drone.start();
 
-    return { master, click, blast, crunch, harmonic, chord, droneGain, droneFilter };
+    return {
+      master, effectsGain, ambienceGain, click, blast, crunch, harmonic, chord, droneGain, droneFilter,
+    };
   }
 
   private updateMaster(): void {
@@ -165,7 +181,7 @@ export class AudioEngine {
   }
 
   private play(cue: (graph: AudioGraph) => void): void {
-    if (this.muted || document.hidden) return;
+    if (this.muted || this.effectsVolume === 0 || document.hidden) return;
     if (!this.graph || Tone.getContext().state !== 'running') {
       // Keep the gesture that unlocked audio responsive without replaying stale actions.
       this.pendingCue = { play: cue, until: performance.now() + 200 };

@@ -566,6 +566,12 @@
   pointer-events: none;
 }
 
+.tile-objective-badge.relay-letter {
+  min-width: 1.5em;
+  text-align: center;
+  font-size: clamp(9px, 2.3cqw, 13px);
+}
+
 .cell-mission-target .tile-objective-badge {
   background: #211301;
   color: #ffdc86;

@@ -1,5 +1,5 @@
 import type { BiomeId } from '../types/game';
-import { REDUCED_MOTION_QUERY } from './motion';
+import { watchReducedMotion } from './motion';
 
 interface AmbientMote {
   x: number;
@@ -27,7 +27,7 @@ const BIOME_PALETTES: Record<BiomeId, string[]> = {
  */
 export class AmbientFx {
   private readonly ctx: CanvasRenderingContext2D | null;
-  private readonly motion = window.matchMedia(REDUCED_MOTION_QUERY);
+  private readonly motion = watchReducedMotion();
   private readonly listeners = new AbortController();
   private width = 1;
   private height = 1;

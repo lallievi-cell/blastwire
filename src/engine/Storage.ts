@@ -45,7 +45,7 @@ function isSavedRun(value: unknown): value is SavedRun {
     'firstClickDone', 'canExtract', 'victoryPending', 'victoryShown', 'omegaCoreAlive',
     'shopOpen', 'relicDraftTaken',
   ];
-  if (snap.isGameOver !== false || snap.isDetonating !== false || snap.tutorialMode !== false ||
+  if (snap.isGameOver !== false || snap.isDetonating !== false || snap.tutorialMode !== false || snap.drill !== undefined ||
       typeof snap.seed !== 'string' || !/^[A-Z0-9-]{1,16}$/.test(snap.seed) ||
       !includesValue(Object.keys(CHASSIS_BY_ID), snap.chassisId) ||
       !includesValue(TOOL_ORDER, snap.activeTool) || !includesValue(WIRE_MODULE_IDS, snap.lastWireTool) ||
@@ -62,7 +62,7 @@ function isSavedRun(value: unknown): value is SavedRun {
       !includesValue(['industrial', 'quartz', 'forge', 'bunker', 'emp', 'omega'], config.biome) ||
       !includesValue(['none', 'crystals', 'bastion', 'armor', 'scramble', 'omega'], config.anomaly) ||
       !isBoolean(config.isBoss) || !isObject(objective) ||
-      !includesValue(['quota', 'relay', 'plate', 'barrel', 'omega'], objective.kind) ||
+      !includesValue(['quota', 'relay', 'plate', 'barrel', 'omega', 'chain'], objective.kind) ||
       !hasValues(objective, ['title', 'description'], isLabel) ||
       !hasValues(objective, ['progress', 'required'], isCount) || !isBoolean(objective.complete)) return false;
 
@@ -117,17 +117,34 @@ export function loadSavedRun(): SavedRun | null {
   }
 }
 
-export function saveRun(save: SavedRun): void {
+function matchesCheckpoint(raw: string | null, expected: SavedRun | null): boolean {
+  if (expected) return raw === JSON.stringify(expected);
+  if (raw === null) return true;
   try {
-    localStorage.setItem(SAVED_RUN_KEY, JSON.stringify(save));
+    const parsed: unknown = JSON.parse(raw);
+    if (isObject(parsed) && typeof parsed.version === 'number' && parsed.version !== 1) return false;
+    return !isSavedRun(parsed);
   } catch {
-    // The current run can still be played when storage is unavailable.
+    return true;
   }
 }
 
-export function clearSavedRun(): void {
+export function saveRun(save: SavedRun, expected: SavedRun | null): 'saved' | 'conflict' | 'unavailable' {
   try {
-    localStorage.removeItem(SAVED_RUN_KEY);
+    if (!matchesCheckpoint(localStorage.getItem(SAVED_RUN_KEY), expected)) return 'conflict';
+    localStorage.setItem(SAVED_RUN_KEY, JSON.stringify(save));
+    return 'saved';
+  } catch {
+    return 'unavailable';
+  }
+}
+
+export function clearSavedRun(expected: SavedRun | null): void {
+  if (!expected) return;
+  try {
+    if (matchesCheckpoint(localStorage.getItem(SAVED_RUN_KEY), expected)) {
+      localStorage.removeItem(SAVED_RUN_KEY);
+    }
   } catch {
     // Storage unavailable.
   }
@@ -137,6 +154,39 @@ export interface UserPreferences {
   muted: boolean;
   animSpeed: 1 | 2;
   chassisId: ChassisId;
+  effectsVolume: number;
+  ambienceVolume: number;
+  highContrast: boolean;
+  reduceMotion: boolean;
+}
+
+const DEFAULT_PREFERENCES: UserPreferences = {
+  muted: false,
+  animSpeed: 1,
+  chassisId: 'demolisher',
+  effectsVolume: 1,
+  ambienceVolume: 1,
+  highContrast: false,
+  reduceMotion: false,
+};
+
+function normalizeVolume(value: unknown): number {
+  return isNumber(value) ? Math.max(0, Math.min(1, value)) : 1;
+}
+
+function normalizePreferences(value: unknown): UserPreferences {
+  if (!isObject(value)) return { ...DEFAULT_PREFERENCES };
+  return {
+    muted: value.muted === true,
+    animSpeed: value.animSpeed === 2 ? 2 : 1,
+    chassisId: value.chassisId === 'tesla' || value.chassisId === 'surgeon'
+      ? value.chassisId
+      : 'demolisher',
+    effectsVolume: normalizeVolume(value.effectsVolume),
+    ambienceVolume: normalizeVolume(value.ambienceVolume),
+    highContrast: value.highContrast === true,
+    reduceMotion: value.reduceMotion === true,
+  };
 }
 
 export function loadRecord(): RunRecord {
@@ -179,23 +229,14 @@ export function saveRecord(
 export function loadPreferences(): UserPreferences {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
-    if (!raw) return { muted: false, animSpeed: 1, chassisId: 'demolisher' };
-    const parsed = JSON.parse(raw) as Partial<UserPreferences>;
-    return {
-      muted: Boolean(parsed.muted),
-      animSpeed: parsed.animSpeed === 2 ? 2 : 1,
-      chassisId:
-        parsed.chassisId === 'tesla' || parsed.chassisId === 'surgeon'
-          ? parsed.chassisId
-          : 'demolisher',
-    };
+    return normalizePreferences(raw ? JSON.parse(raw) : null);
   } catch {
-    return { muted: false, animSpeed: 1, chassisId: 'demolisher' };
+    return { ...DEFAULT_PREFERENCES };
   }
 }
 
 export function savePreferences(prefs: Partial<UserPreferences>): UserPreferences {
-  const merged: UserPreferences = { ...loadPreferences(), ...prefs };
+  const merged = normalizePreferences({ ...loadPreferences(), ...prefs });
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(merged));
   } catch {

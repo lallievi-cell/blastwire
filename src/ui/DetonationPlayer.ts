@@ -12,7 +12,7 @@ const BLAST_COLORS: Record<string, string> = {
   arc: '#56c8e0',
   cross: '#ff5636',
   amp: '#f4cd68',
-  prism: '#cdeeff',
+  prism: '#ba9af8',
   siphon: '#4ade80',
   secondary: '#fb923c',
   omega_core: '#ff3b22',
@@ -133,10 +133,19 @@ export async function playDetonationSequence(
     }
 
     if (ev.kind === 'relay_hit') {
-      visualBoard[ev.r][ev.c].relay = false;
+      const cell = visualBoard[ev.r][ev.c];
+      cell.relayActivated = true;
       audio.playCrystal();
-      fx.spawnPopup(ev.r, ev.c, 'RELÈ ATTIVATO', '#6ee7e8', true);
+      fx.spawnRelayPulse(ev.r, ev.c);
+      const label = cell.relayOrder ? `RELÈ ${String.fromCharCode(64 + cell.relayOrder)} ATTIVATO` : 'RELÈ ATTIVATO';
+      fx.spawnPopup(ev.r, ev.c, label, '#94ffd5', true);
       boardView.render(initialSnap, visualBoard);
+      continue;
+    }
+
+    if (ev.kind === 'relay_wait') {
+      const first = String.fromCharCode(64 + ev.first);
+      fx.spawnPopup(ev.r, ev.c, `PRIMA IL RELÈ ${first}`, '#ffd279', false);
       continue;
     }
 

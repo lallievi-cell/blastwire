@@ -2,6 +2,7 @@ import gsap from 'gsap';
 import { getModuleStats, MODULES } from '../data/modules';
 import type { TileInspectResult } from '../data/tileGuide';
 import { getWiredCells } from '../engine/MinesweeperLogic';
+import { watchReducedMotion } from '../fx/motion';
 import { TUTORIAL_STEPS } from '../tutorial/scenarios';
 import type { GameSnapshot, SalvoBreakdown, SalvoStepEstimate, ToolId, WireModuleId } from '../types/game';
 import { MODULE_ICONS } from './icons';
@@ -42,7 +43,7 @@ export class DockView {
   private lastSequenceKey = '';
   private wasArmed = false;
   private wasExtractable = false;
-  private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  private readonly reducedMotion = watchReducedMotion();
 
   constructor(
     onSelectTool: (tool: ToolId) => void,
@@ -193,7 +194,9 @@ export class DockView {
     }
 
     // 4. Radar quick button
-    this.sonarBtn.classList.toggle('active', snap.activeTool === 'sonar');
+    const radarActive = snap.activeTool === 'sonar';
+    this.sonarBtn.classList.toggle('active', radarActive);
+    this.sonarBtn.setAttribute('aria-pressed', String(radarActive));
     this.sonarBtn.disabled = snap.charges.sonar <= 0 || snap.isDetonating;
     this.sonarCharge.textContent = `×${snap.charges.sonar}`;
 
@@ -208,6 +211,7 @@ export class DockView {
       const def = MODULES[id];
       const isActive = snap.activeTool === id;
       btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-pressed', String(isActive));
       btn.classList.toggle(
         'btn-tut-target',
         Boolean(tutSpec?.requiredTool === id && !isActive),
@@ -235,6 +239,8 @@ export class DockView {
     switch (snap.objective.kind) {
       case 'quota':
         return '';
+      case 'chain':
+        return `Esplosioni nella stessa catena · ${est.longestChain ?? 0}`;
       case 'relay':
       case 'omega':
         if (snap.objective.kind === 'omega' && impacts.omegaCoreDestroyed) {

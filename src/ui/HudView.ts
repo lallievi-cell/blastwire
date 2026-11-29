@@ -6,6 +6,7 @@ import {
   type TileGuideId,
 } from '../data/tileGuide';
 import { countLiveMines } from '../engine/MinesweeperLogic';
+import { watchReducedMotion } from '../fx/motion';
 import { TUTORIAL_STEPS } from '../tutorial/scenarios';
 import type { GameSnapshot, SalvoBreakdown } from '../types/game';
 import { UI_ICONS } from './icons';
@@ -55,7 +56,7 @@ export class HudView {
   private scoreTween: gsap.core.Tween | null = null;
   private calloutTimer = 0;
   private toastTimer = 0;
-  private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  private readonly reducedMotion = watchReducedMotion();
 
   constructor(onOpenTileGuide?: (focusId?: TileGuideId) => void) {
     this.onOpenTileGuide = onOpenTileGuide;
@@ -108,21 +109,23 @@ export class HudView {
       this.clearToast();
     }
 
+    this.avatarEl.classList.toggle('hidden', !!snap.drill);
     const spec = CHASSIS_BY_ID[snap.chassisId];
     if (spec && this.avatarEl.getAttribute('src') !== spec.portrait) {
       this.avatarEl.src = spec.portrait;
       this.avatarEl.alt = spec.name;
     }
 
-    this.sectorBadge.textContent = snap.tutorialMode
-      ? 'GUIDA'
-      : snap.config.isBoss
-        ? `BOSS S${snap.sector}`
-        : `SETTORE ${snap.sector}`;
+    if (snap.drill) this.sectorBadge.textContent = 'PROVA';
+    else if (snap.tutorialMode) this.sectorBadge.textContent = 'GUIDA';
+    else this.sectorBadge.textContent = snap.config.isBoss ? `BOSS S${snap.sector}` : `SETTORE ${snap.sector}`;
     this.sectorBadge.classList.toggle('boss', snap.config.isBoss);
-    this.biomeSub.textContent = snap.tutorialMode
-      ? 'Campo Prova · 4 passi'
-      : `${snap.config.title} · ${snap.config.biomeLabel}`;
+    this.sectorBadge.classList.toggle('drill', !!snap.drill);
+    this.biomeSub.textContent = snap.drill
+      ? snap.config.biomeLabel
+      : snap.tutorialMode
+        ? 'Campo Prova · 4 passi'
+        : `${snap.config.title} · ${snap.config.biomeLabel}`;
 
     this.renderObjective(snap, est, liveScoreOverride ?? snap.sectorScore);
 
@@ -200,23 +203,24 @@ export class HudView {
   private renderObjective(snap: GameSnapshot, est: SalvoBreakdown, score: number): void {
     const objective = snap.objective;
     const isQuota = objective.kind === 'quota';
+    const complete = snap.drill ? snap.drill.outcome === 'passed' : objective.complete;
     const progress = Math.min(objective.required, isQuota ? score : objective.progress);
     const percent = Math.round((progress / Math.max(1, objective.required)) * 100);
-    const status = objective.complete
+    const status = complete
       ? 'Completata'
       : isQuota
         ? ''
         : `${progress} / ${objective.required}`;
 
     this.objectiveCard.dataset.kind = objective.kind;
-    this.objectiveCard.classList.toggle('complete', objective.complete);
-    this.objectiveTitle.textContent = objective.title;
-    this.objectiveDescription.textContent = objective.description;
+    this.objectiveCard.classList.toggle('complete', complete);
+    this.objectiveTitle.textContent = snap.drill ? snap.config.title : objective.title;
+    this.objectiveDescription.textContent = snap.drill ? snap.config.anomalyText : objective.description;
     if (this.objectiveStatus.textContent !== status) this.objectiveStatus.textContent = status;
 
     if (score === 0) this.setScoreImmediate(0);
     else this.animateScoreTo(score);
-    this.scoreGoal.classList.toggle('hidden', !isQuota);
+    this.scoreGoal.classList.toggle('hidden', !isQuota && !(snap.drill && snap.sectorTarget > 0));
     this.targetEl.textContent = String(snap.sectorTarget);
     this.progressBar.style.width = `${percent}%`;
 

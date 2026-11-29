@@ -320,7 +320,7 @@ export class BoardView {
           cell.hotspot ? (hasHotspotMaster ? 3 : 2) : 0
         }|${cell.omegaCore ? 1 : 0}|${cell.omegaShield ? 1 : 0}|${markStatus}|${
           hasUnopened ? 1 : 0
-        }|${isTutTarget ? 1 : 0}|${cell.relay ? 1 : 0}|${cell.relayActivated ? 1 : 0}|${
+        }|${isTutTarget ? 1 : 0}|${cell.relay ? 1 : 0}|${cell.relayActivated ? 1 : 0}|${cell.relayOrder ?? ''}|${
           cell.missionTarget ? 1 : 0
         }`;
 
@@ -458,8 +458,12 @@ export class BoardView {
     if (cell.relay) {
       classes.push('cell-relay');
       if (cell.relayActivated) classes.push('cell-relay-charged');
-      labels.push(cell.relayActivated ? 'Relè attivato' : 'Relè da attivare con un’onda');
-      html += `<span class="tile-objective-badge">${cell.relayActivated ? '✓ RELÈ' : 'RELÈ'}</span>`;
+      const relayLetter = cell.relayOrder === 1 ? 'A' : cell.relayOrder === 2 ? 'B' : '';
+      const relayName = relayLetter ? `Relè ${relayLetter}` : 'Relè';
+      const badge = relayLetter || 'RELÈ';
+      const objectiveClass = relayLetter ? 'tile-objective-badge relay-letter' : 'tile-objective-badge';
+      labels.push(`${relayName} ${cell.relayActivated ? 'attivato' : 'da attivare con un’onda'}`);
+      html += `<span class="${objectiveClass}">${cell.relayActivated ? '✓ ' : ''}${badge}</span>`;
     } else if (cell.missionTarget) {
       const completed = !cell.barrel && !cell.armored;
       classes.push('cell-mission-target');

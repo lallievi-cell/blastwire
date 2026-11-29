@@ -56,7 +56,8 @@ describe('BoardGenerator mission layouts', () => {
     const cfg = getSectorConfig(sector);
     for (const seed of ['BW-RELA-01', 'BW-RELA-02', 'BW-RELA-03']) {
       const board = generate(cfg, seed, 1, 1);
-      const targets = board.flat().filter((cell) => cell.relay || cell.missionTarget);
+      const targets = board.flat().filter((cell) => cell.relay || cell.missionTarget)
+        .sort((a, b) => (a.relayOrder ?? 0) - (b.relayOrder ?? 0));
       expect(targets).toHaveLength(2);
       expect(targets.every((cell) => !cell.isMine && !cell.wall)).toBe(true);
 
@@ -78,6 +79,20 @@ describe('BoardGenerator mission layouts', () => {
         } else {
           expect(after.armored).toBe(false);
         }
+      }
+    }
+  });
+
+  it('separates Bastione plates and numbers dedicated relays in marked sectors', () => {
+    for (const sector of [3, 5]) {
+      const cfg = getSectorConfig(sector);
+      const board = generate(cfg, 'BW-SEP-01', 3, 3);
+      const targets = board.flat().filter((cell) => cell.missionTarget || cell.relay);
+      expect(targets).toHaveLength(2);
+      const [a, b] = targets;
+      expect(Math.abs(a.r - b.r) + Math.abs(a.c - b.c)).toBeGreaterThan(4);
+      if (cfg.orderedRelays) {
+        expect(targets.map((cell) => cell.relayOrder).sort()).toEqual([1, 2]);
       }
     }
   });
