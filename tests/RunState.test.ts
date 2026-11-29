@@ -5,6 +5,8 @@ import {
   inspectBoardCell,
 } from '../src/data/tileGuide';
 import { GameEngine } from '../src/engine/RunState';
+import { createEmptyBoard } from '../src/engine/BoardGenerator';
+import { recalculateCounts } from '../src/engine/MinesweeperLogic';
 
 describe('RunState GameEngine', () => {
   it('generates identical boards for the same seed', () => {
@@ -49,7 +51,7 @@ describe('RunState GameEngine', () => {
 
     engine.undoLastWire();
     expect(engine.getWiredCells().map((c) => c.wire)).toEqual(['arc', 'c4']);
-    expect(engine.getSnapshot().charges.amp).toBe(2);
+    expect(engine.getSnapshot().charges.amp).toBe(engine.getSnapshot().baseCharges.amp);
   });
 
   it('telegraphs Bastion targets in Sector 3 and allows counterplay by digging them', () => {
@@ -68,10 +70,13 @@ describe('RunState GameEngine', () => {
       .filter((c) => c.bastionTarget);
     expect(telegraphed.length).toBeGreaterThan(0);
 
-    // Dig the first telegraphed target to block Bastion!
-    const fb = engine.handleCellAction(telegraphed[0].r, telegraphed[0].c, false);
+    const target = telegraphed[0];
+    // A known mine can be protected by wiring it before the armor closes.
+    engine.setTool(target.isMine ? 'c4' : 'dig');
+    const fb = engine.handleCellAction(target.r, target.c, false);
     expect(fb.ok).toBe(true);
-    expect(engine.getSnapshot().board[telegraphed[0].r][telegraphed[0].c].bastionTarget).toBe(false);
+    expect(target.armored).toBe(false);
+    expect(target.wire !== null || !target.bastionTarget).toBe(true);
   });
 
   it('prevents suicide total-clear exploit when stepping on last mine', () => {
@@ -119,6 +124,7 @@ describe('RunState GameEngine', () => {
 
     // 2 route contracts offered for Sector 2
     expect(shopSnap.shopRouteChoices).toHaveLength(2);
+    expect(new Set(shopSnap.shopRouteChoices.map((route) => route.objectiveKind)).size).toBe(2);
     expect(shopSnap.shopLevelOffers).toHaveLength(2);
 
     // Buy a Module Lv.2 upgrade
@@ -128,23 +134,85 @@ describe('RunState GameEngine', () => {
     expect(engine.getSnapshot().moduleLevels[offer]).toBe(2);
   });
 
-  it('Sector 6 Omega Core has 2-phase shield and blocks completion until destroyed', () => {
+  it('uses relay progress instead of bonus points to unlock extraction', () => {
+    const engine = new GameEngine('BW-RELAY', 'demolisher');
+    engine.startSector(2);
+    const snap = engine.getSnapshot();
+    snap.board = createEmptyBoard(8, 8);
+    snap.firstClickDone = true;
+    snap.board[2][2].isMine = true;
+    snap.board[4][3].isMine = true;
+    snap.board[2][3].relay = true;
+    snap.board[4][4].relay = true;
+    recalculateCounts(snap.board);
+
+    engine.setTool('cross');
+    expect(engine.handleCellAction(2, 2).ok).toBe(true);
+    expect(engine.executeDetonationSync()?.events).toContainEqual({ kind: 'relay_hit', r: 2, c: 3 });
+    expect(snap.objective.progress).toBe(1);
+    expect(snap.canExtract).toBe(false);
+
+    expect(engine.handleCellAction(4, 3).ok).toBe(true);
+    engine.executeDetonationSync();
+    expect(snap.objective.complete).toBe(true);
+    expect(snap.sectorScore).toBeLessThan(snap.sectorTarget);
+    expect(snap.canExtract).toBe(true);
+  });
+
+  it('requires marked barrel blasts to come from a single reaction', () => {
+    const engine = new GameEngine('BW-GAS', 'demolisher');
+    const route = {
+      id: 'gas', title: 'Deposito Gas', layout: 'open', layoutLabel: 'Arena Aperta',
+      perkLabel: '', riskLabel: '', accent: 'ember', extraMines: 0, extraBarrels: 0,
+      extraHotspots: 0, targetMult: 1, bonusCredits: 0, objectiveKind: 'barrel',
+    } as const;
+    engine.startSector(2, route);
+    const snap = engine.getSnapshot();
+    snap.board = createEmptyBoard(8, 8);
+    snap.firstClickDone = true;
+    snap.board[0][0].isMine = true;
+    snap.board[7][7].isMine = true;
+    snap.board[3][3].isMine = true;
+    for (const barrel of [snap.board[0][1], snap.board[7][6]]) {
+      barrel.barrel = true;
+      barrel.missionTarget = true;
+    }
+
+    engine.setTool('c4');
+    engine.handleCellAction(0, 0);
+    engine.handleCellAction(7, 7);
+    engine.executeDetonationSync();
+    expect(snap.objective.progress).toBe(1);
+    expect(snap.canExtract).toBe(false);
+  });
+
+  it('unlocks Omega after both relays, then requires its shield and core to be destroyed', () => {
     const engine = new GameEngine('BW-OMEGA-6', 'demolisher');
     engine.startSector(6);
-    const start = engine
-      .getSnapshot()
-      .board.flat()
-      .find((c) => !c.wall && c.r === 4 && c.c === 4)!;
-    engine.handleCellAction(start.r, start.c, false);
-
     const snap = engine.getSnapshot();
-    const core = snap.board.flat().find((c) => c.omegaCore)!;
-    expect(core).toBeDefined();
-    expect(core.omegaShield).toBe(true);
-    expect(snap.omegaCoreAlive).toBe(true);
+    snap.board = createEmptyBoard(10, 10);
+    snap.firstClickDone = true;
+    snap.board[2][2].isMine = true;
+    snap.board[4][3].isMine = true;
+    snap.board[2][3].relay = true;
+    snap.board[4][4].relay = true;
+    const core = snap.board[8][8];
+    Object.assign(core, { isMine: true, omegaCore: true, omegaShield: true });
+    recalculateCounts(snap.board);
 
-    // Phase 1: single unboosted C4 breaks shield but leaves Core alive!
     snap.sectorScore = snap.sectorTarget + 100;
+    engine.setTool('c4');
+    expect(engine.handleCellAction(core.r, core.c).ok).toBe(false);
+    expect(engine.handleCellAction(core.r, core.c, true).ok).toBe(false);
+
+    engine.setTool('cross');
+    engine.handleCellAction(2, 2);
+    engine.handleCellAction(4, 3);
+    engine.executeDetonationSync();
+    expect(snap.objective.progress).toBe(2);
+    expect(snap.canExtract).toBe(false);
+
+    // Phase 1: an unboosted C4 breaks the shield and leaves the core alive.
     engine.setTool('c4');
     engine.handleCellAction(core.r, core.c, false);
     const res1 = engine.beginDetonation()!;
@@ -160,6 +228,25 @@ describe('RunState GameEngine', () => {
     const out2 = engine.commitDetonation(res2);
     expect(engine.getSnapshot().omegaCoreAlive).toBe(false);
     expect(out2.campaignVictory).toBe(true);
+  });
+
+  it('restores wiring order and board state from a detached checkpoint', () => {
+    const a = new GameEngine('BW-RESUME', 'tesla');
+    a.handleCellAction(3, 3);
+    const mines = a.getSnapshot().board.flat().filter((cell) => cell.isMine);
+    a.setTool('c4');
+    a.handleCellAction(mines[0].r, mines[0].c);
+    const saved = a.exportRun()!;
+    expect(saved.snapshot).not.toBe(a.getSnapshot());
+    a.handleCellAction(mines[1].r, mines[1].c);
+
+    const b = new GameEngine();
+    expect(b.restoreRun(saved)).toBe(true);
+    expect(b.getWiredCells()).toHaveLength(1);
+    b.handleCellAction(mines[1].r, mines[1].c);
+    expect(b.getWiredCells().map((cell) => cell.wireOrder)).toEqual([1, 2]);
+    expect(b.beginDetonation()).not.toBeNull();
+    expect(b.exportRun()).toBeNull();
   });
 
   it('Surgeon chassis performs Smart Chord for 0 moves', () => {
@@ -248,6 +335,8 @@ describe('RunState GameEngine', () => {
           !c.barrel &&
           !c.hotspot &&
           !c.crystal &&
+          !c.relay &&
+          !c.armored &&
           !c.bastionTarget,
       );
     if (plainHiddenMine) {

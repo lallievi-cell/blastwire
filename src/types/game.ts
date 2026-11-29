@@ -3,6 +3,18 @@ export type ToolId = 'dig' | 'pin' | 'sonar' | WireModuleId;
 
 export type ChassisId = 'demolisher' | 'tesla' | 'surgeon';
 
+export type ObjectiveKind = 'quota' | 'relay' | 'plate' | 'barrel' | 'omega';
+
+export interface SectorObjective {
+  kind: ObjectiveKind;
+  title: string;
+  description: string;
+  progress: number;
+  required: number;
+  complete: boolean;
+  bestCombo?: number;
+}
+
 export type BiomeId = 'industrial' | 'quartz' | 'forge' | 'bunker' | 'emp' | 'omega';
 
 export type LayoutPattern =
@@ -62,6 +74,9 @@ export interface Cell {
   c: number;
   wall: boolean;
   barrel: boolean;
+  relay?: boolean;
+  relayActivated?: boolean;
+  missionTarget?: boolean;
   bastionTarget: boolean;
   isMine: boolean;
   omegaCore: boolean;
@@ -136,6 +151,8 @@ export interface SectorConfig {
   bastionInterval?: number;
   bonusCredits?: number;
   anomalyText: string;
+  objectiveKind?: ObjectiveKind;
+  objectiveCount?: number;
 }
 
 export interface RouteContract {
@@ -151,6 +168,10 @@ export interface RouteContract {
   extraHotspots: number;
   targetMult: number;
   bonusCredits: number;
+  objectiveKind?: 'relay' | 'plate' | 'barrel';
+  objectiveTitle?: string;
+  objectiveDescription?: string;
+  resupply?: 'recon' | 'routing';
 }
 
 export interface ArcSegment {
@@ -181,6 +202,12 @@ export interface SalvoBreakdown {
   hasPotentialChain: boolean;
   willClearQuota: boolean;
   steps: SalvoStepEstimate[];
+  missionImpacts?: {
+    relayHits: { r: number; c: number }[];
+    armorBreaks: { r: number; c: number }[];
+    barrelChains: { r: number; c: number; chainId?: number }[];
+    omegaCoreDestroyed: boolean;
+  };
 }
 
 export type DetonationEvent =
@@ -201,6 +228,7 @@ export type DetonationEvent =
       kind: 'barrel_blast';
       r: number;
       c: number;
+      chainId?: number;
       chainIndex: number;
       salvoMult: number;
       finalPts: number;
@@ -247,6 +275,11 @@ export type DetonationEvent =
       credits: number;
     }
   | {
+      kind: 'relay_hit';
+      r: number;
+      c: number;
+    }
+  | {
       kind: 'unscramble';
       r: number;
       c: number;
@@ -270,6 +303,7 @@ export type DetonationEvent =
 export interface DetonationResolution {
   events: DetonationEvent[];
   chainCount: number;
+  longestChain?: number;
   salvoPoints: number;
   salvoCredits: number;
   omegaCoreDestroyed: boolean;
@@ -318,6 +352,7 @@ export interface GameSnapshot {
   chassisId: ChassisId;
   sector: number;
   config: SectorConfig;
+  objective: SectorObjective;
   shields: number;
   maxShields: number;
   credits: number;
@@ -357,4 +392,11 @@ export interface GameSnapshot {
   relicDraftTaken: boolean;
   shopRerollsUsed: number;
   upgradeCounts: Record<ShopUpgradeId, number>;
+}
+
+export interface SavedRun {
+  version: 1;
+  snapshot: GameSnapshot;
+  wireOrderCounter: number;
+  autoWireUsedThisSector: boolean;
 }

@@ -2,6 +2,7 @@ import gsap from 'gsap';
 import { CHASSIS_LIST } from '../data/chassis';
 import { getModuleStats, getModuleUpgradeCost, MODULES } from '../data/modules';
 import { RELIC_BY_ID } from '../data/relics';
+import { createSectorObjective, getSectorConfig } from '../data/sectors';
 import { getRerollCost, getUpgradeCost, SHOP_UPGRADES } from '../data/shop';
 import {
   getActiveSectorSpecialTiles,
@@ -10,6 +11,7 @@ import {
   type TileGuideId,
 } from '../data/tileGuide';
 import { generateReadableSeed } from '../engine/prng';
+import { REDUCED_MOTION_QUERY } from '../fx/motion';
 import type {
   ChassisId,
   GameSnapshot,
@@ -24,10 +26,12 @@ import {
   renderLayoutBlueprintSvg,
   UI_ICONS,
 } from './icons';
+import { manageModalFocus } from './ModalFocus';
 
 export interface ModalCallbacks {
   onSelectChassis: (id: ChassisId) => void;
   onStartGame: (seed: string) => void;
+  onResumeRun: () => void;
   onStartTutorial: () => void;
   onOpenTileGuideFromHelp: () => void;
   onDraftRelic: (id: RelicId) => void;
@@ -62,6 +66,8 @@ export class ModalsView {
   private startBestBox = document.getElementById('start-best-box')!;
   private startBestVal = document.getElementById('start-best-val')!;
   private chassisGrid = document.getElementById('start-chassis-grid')!;
+  private btnStart = document.getElementById('btn-start-game')!;
+  private btnResume = document.getElementById('btn-resume-run')!;
   private seedInput = document.getElementById('start-seed-input') as HTMLInputElement;
   private seedRandomBtn = document.getElementById('btn-random-seed')!;
 
@@ -120,6 +126,7 @@ export class ModalsView {
   private selectedChassis: ChassisId = 'demolisher';
   private activeArmoryTab: ArmoryTab = 'potenzia';
   private lastSeedShown = '';
+  private reducedMotion = window.matchMedia(REDUCED_MOTION_QUERY);
 
   constructor(callbacks: ModalCallbacks, initialChassis: ChassisId) {
     this.callbacks = callbacks;
@@ -130,13 +137,15 @@ export class ModalsView {
       this.seedInput.value = generateReadableSeed();
     });
 
-    document.getElementById('btn-start-game')!.addEventListener('click', () => {
-      this.modalStart.classList.add('hidden');
+    this.btnStart.addEventListener('click', () => {
+      this.hideStartModal();
       this.callbacks.onStartGame(this.seedInput.value);
     });
 
+    this.btnResume.addEventListener('click', () => this.callbacks.onResumeRun());
+
     document.getElementById('btn-start-tutorial')!.addEventListener('click', () => {
-      this.modalStart.classList.add('hidden');
+      this.hideStartModal();
       this.callbacks.onStartTutorial();
     });
 
@@ -202,6 +211,14 @@ export class ModalsView {
 
     this.renderSpecialistCards();
     this.animateCardIn(this.modalStart.querySelector('.start-card')!);
+    manageModalFocus(document.getElementById('app')!, [
+      { element: this.modalTiles, label: 'Guida alle caselle', initialFocus: '#btn-close-tiles', dismissible: true },
+      { element: this.modalHelp, label: 'Come si gioca', initialFocus: '#btn-close-help', dismissible: true },
+      { element: this.modalStart, label: 'Menu di Blastwire', initialFocus: '#btn-resume-run:not(.hidden), #btn-start-game' },
+      { element: this.modalShop, label: 'Arsenale', initialFocus: '#tab-btn-potenzia' },
+      { element: this.modalVictory, label: 'Campagna completata', initialFocus: '#btn-endless' },
+      { element: this.modalGameOver, label: 'Partita terminata', initialFocus: '#btn-restart' },
+    ]);
   }
 
   private setArmoryTab(tab: ArmoryTab, animate = true): void {
@@ -215,7 +232,7 @@ export class ModalsView {
     }
     const body = this.modalShop.querySelector('.armory-body');
     if (body) body.scrollTop = 0;
-    if (animate && changed) {
+    if (animate && changed && !this.reducedMotion.matches) {
       gsap.fromTo(
         this.tabPanes[tab],
         { opacity: 0, y: 8 },
@@ -225,7 +242,7 @@ export class ModalsView {
   }
 
   private animateCardIn(el: Element | null): void {
-    if (!el) return;
+    if (!el || this.reducedMotion.matches) return;
     gsap.fromTo(
       el,
       { opacity: 0, y: 16, scale: 0.96 },
@@ -256,6 +273,17 @@ export class ModalsView {
     this.renderSpecialistCards();
     this.modalStart.classList.remove('hidden');
     this.animateCardIn(this.modalStart.querySelector('.start-card'));
+  }
+
+  hideStartModal(): void {
+    this.modalStart.classList.add('hidden');
+  }
+
+  showResumeOption(sector: number | null): void {
+    const hasSave = sector !== null;
+    this.btnResume.classList.toggle('hidden', !hasSave);
+    this.btnResume.textContent = hasSave ? `RIPRENDI · SETTORE ${sector} →` : 'RIPRENDI PARTITA →';
+    this.btnStart.textContent = hasSave ? 'NUOVA PARTITA →' : 'GIOCA ORA →';
   }
 
   openHelp(): void {
@@ -323,7 +351,7 @@ export class ModalsView {
         const target = this.modalTiles.querySelector(
           `[data-guide-id="${focusId}"]`,
         ) as HTMLElement | null;
-        target?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        target?.scrollIntoView({ behavior: this.reducedMotion.matches ? 'instant' : 'smooth', block: 'nearest' });
       });
     }
   }
@@ -334,21 +362,33 @@ export class ModalsView {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.dataset.accent = sp.accent;
+      btn.dataset.chassis = sp.id;
+      btn.setAttribute('aria-pressed', String(sp.id === this.selectedChassis));
       btn.className = `specialist-card${sp.id === this.selectedChassis ? ' selected' : ''}`;
+      const kit = sp.startingCharges;
+      const loadout = {
+        demolisher: `${kit.c4} C4 · ${kit.cross} Croce · ${kit.amp} Boost`,
+        tesla: `${kit.arc} Fulmine · ${kit.prism} Specchio · ${kit.amp} Boost`,
+        surgeon: `${kit.sonar} Radar · ${kit.siphon} Sifone · +${sp.bonusMoves} mosse`,
+      }[sp.id];
       btn.innerHTML = `
-        <img class="sp-portrait" src="${sp.portrait}" alt="${sp.name}" />
+        <img class="sp-portrait" src="${sp.portrait}" alt="" />
         <div class="sp-info">
           <div class="sp-head">
             <span class="sp-name">${sp.name}</span>
             <span class="sp-role">${sp.code}</span>
           </div>
-          <p class="sp-desc">${sp.passiveDesc}</p>
+          <p class="sp-desc"><strong>${loadout}</strong><br />${sp.passiveDesc}</p>
         </div>
       `;
       btn.addEventListener('click', () => {
         this.selectedChassis = sp.id;
         this.callbacks.onSelectChassis(sp.id);
-        this.renderSpecialistCards();
+        for (const card of this.chassisGrid.querySelectorAll<HTMLButtonElement>('button[data-chassis]')) {
+          const selected = card.dataset.chassis === sp.id;
+          card.classList.toggle('selected', selected);
+          card.setAttribute('aria-pressed', String(selected));
+        }
       });
       this.chassisGrid.appendChild(btn);
     }
@@ -397,12 +437,12 @@ export class ModalsView {
     this.tabPipScorta.textContent = `${snap.credits} ₡`;
 
     const nextSec = snap.sector + 1;
-    const selectedRoute = snap.shopRouteChoices.find((r) => r.id === snap.selectedRouteId);
-    if (nextSec === 6) {
-      this.tabPipRoute.textContent = 'BOSS S6';
+    const nextConfig = getSectorConfig(nextSec);
+    if (nextConfig.isBoss) {
+      this.tabPipRoute.textContent = `BOSS S${nextSec}`;
       this.tabPipRoute.className = 'armory-tab-pip ember';
     } else {
-      this.tabPipRoute.textContent = selectedRoute ? selectedRoute.layoutLabel.split(' ')[0].toUpperCase() : 'MAPPA';
+      this.tabPipRoute.textContent = 'MISSIONI';
       this.tabPipRoute.className = 'armory-tab-pip emerald';
     }
 
@@ -539,18 +579,23 @@ export class ModalsView {
       this.shopUpgrades.appendChild(btn);
     }
 
-    // 4. Sector Route Contracts with Live Blueprint Mini-Maps (or Boss S6 Briefing)
+    // Each route previews its own mission and resupply.
     const hasRoutes = snap.shopRouteChoices.length > 0;
     this.shopRoutesSection.classList.toggle('hidden', !hasRoutes);
     this.shopBossBriefing.classList.toggle('hidden', hasRoutes);
 
     if (hasRoutes) {
+      const focusedRoute = document.activeElement instanceof HTMLElement
+        ? document.activeElement.dataset.route
+        : undefined;
       this.shopRoutesGrid.innerHTML = '';
       for (const route of snap.shopRouteChoices) {
         const selected = route.id === snap.selectedRouteId;
         const card = document.createElement('button');
         card.type = 'button';
         card.dataset.accent = route.accent;
+        card.dataset.route = route.id;
+        card.setAttribute('aria-pressed', String(selected));
         card.className = `route-card${selected ? ' selected' : ''}`;
         card.innerHTML = `
           <div class="route-blueprint-wrap">
@@ -562,24 +607,32 @@ export class ModalsView {
               <span class="route-selected-tag">${selected ? '✓ SCELTO' : 'SCEGLI'}</span>
             </div>
             <div class="route-layout-sub">${route.layoutLabel}</div>
+            <div class="route-mission">
+              <strong class="route-mission-title"></strong>
+              <p class="route-mission-description"></p>
+            </div>
             <div class="route-pills">
               <span class="route-perk">✓ ${route.perkLabel}</span>
               <span class="route-risk">▲ ${route.riskLabel}</span>
             </div>
           </div>
         `;
+        const objective = createSectorObjective(getSectorConfig(nextSec, route));
+        card.querySelector('.route-mission-title')!.textContent = route.objectiveTitle ?? objective.title;
+        card.querySelector('.route-mission-description')!.textContent = route.objectiveDescription ?? objective.description;
         card.addEventListener('click', () => this.callbacks.onSelectRoute(route.id));
         this.shopRoutesGrid.appendChild(card);
+        if (route.id === focusedRoute) card.focus({ preventScroll: true });
       }
     } else {
       this.shopBossBriefing.innerHTML = `
         <div class="route-blueprint-wrap boss">
-          ${renderLayoutBlueprintSvg('reactor')}
+          ${renderLayoutBlueprintSvg(nextConfig.layout)}
         </div>
         <div class="boss-briefing-text">
-          <span class="boss-briefing-kicker">BOSS FINALE · SETTORE 6</span>
-          <h3>CUORE DEL REATTORE</h3>
-          <p>Il <strong>Nucleo Omega</strong> al centro ha 2 fasi: rompi il suo scudo (o centra una combo da 4+ mine) e fallo saltare in aria!</p>
+          <span class="boss-briefing-kicker">BOSS · SETTORE ${nextSec}</span>
+          <h3>${nextConfig.title}</h3>
+          <p>${nextConfig.bossRuleText ?? createSectorObjective(nextConfig).description}</p>
         </div>
       `;
     }
@@ -587,8 +640,8 @@ export class ModalsView {
     // Footer launch hint & CTA
     this.armoryFooterHint.classList.toggle('hidden', !hasFreeRelic);
     this.btnNextSector.textContent =
-      nextSec === 6
-        ? 'AFFRONTA IL BOSS FINALE (S6) →'
+      nextConfig.isBoss
+        ? `AFFRONTA IL BOSS (S${nextSec}) →`
         : `SCENDI NEL SETTORE ${nextSec} →`;
   }
 

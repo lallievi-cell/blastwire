@@ -6,7 +6,7 @@ import {
   WIRE_MODULE_IDS,
 } from '../data/modules';
 import { RELIC_CATALOG } from '../data/relics';
-import { getSectorConfig, rollRouteContracts } from '../data/sectors';
+import { createSectorObjective, getSectorConfig, rollRouteContracts } from '../data/sectors';
 import {
   createInitialUpgradeCounts,
   getRerollCost,
@@ -27,6 +27,7 @@ import type {
   RelicId,
   RouteContract,
   SalvoBreakdown,
+  SavedRun,
   ShopSummary,
   ShopUpgradeId,
   ToolId,
@@ -106,6 +107,7 @@ export class GameEngine {
       chassisId,
       sector: 1,
       config: cfg,
+      objective: createSectorObjective(cfg),
       shields: chassis.maxShields,
       maxShields: chassis.maxShields,
       credits: 0,
@@ -152,6 +154,33 @@ export class GameEngine {
     return this.state;
   }
 
+  exportRun(): SavedRun | null {
+    if (this.state.tutorialMode || this.state.isDetonating || this.state.isGameOver) return null;
+    return {
+      version: 1,
+      snapshot: structuredClone(this.state),
+      wireOrderCounter: this.wireOrderCounter,
+      autoWireUsedThisSector: this.autoWireUsedThisSector,
+    };
+  }
+
+  restoreRun(save: SavedRun): boolean {
+    const snap = save?.snapshot;
+    if (
+      save?.version !== 1 ||
+      !snap?.objective ||
+      snap.tutorialMode ||
+      snap.isDetonating ||
+      snap.isGameOver
+    ) return false;
+
+    this.state = structuredClone(snap);
+    this.rng = new SeededRng(snap.seed);
+    this.wireOrderCounter = save.wireOrderCounter;
+    this.autoWireUsedThisSector = save.autoWireUsedThisSector;
+    return true;
+  }
+
   hasRelic(id: RelicId): boolean {
     return this.state.relics.includes(id);
   }
@@ -174,6 +203,7 @@ export class GameEngine {
       ...this.buildInitialRunState('TUTORIAL', 'demolisher'),
       sector: 0,
       config: cfg,
+      objective: createSectorObjective(cfg),
       sectorTarget: cfg.target,
       moves: cfg.moves,
       charges: { c4: 2, arc: 2, cross: 1, amp: 1, prism: 1, siphon: 1, sonar: 1 },
@@ -189,6 +219,7 @@ export class GameEngine {
     const cfg = getSectorConfig(sectorNum, route);
     this.state.sector = sectorNum;
     this.state.config = cfg;
+    this.state.objective = createSectorObjective(cfg);
     this.state.sectorTarget = cfg.target;
     this.state.sectorScore = 0;
     this.state.moves =
@@ -198,6 +229,11 @@ export class GameEngine {
       ...this.state.baseCharges,
       sonar: this.state.baseCharges.sonar + (this.hasRelic('fast_drill') ? 1 : 0),
     };
+    if (cfg.objectiveKind && cfg.objectiveKind !== 'quota') {
+      this.state.charges.cross = Math.max(this.state.charges.cross, cfg.objectiveCount ?? 2);
+    }
+    if (route?.resupply === 'recon') this.state.charges.sonar++;
+    if (route?.resupply === 'routing') this.state.charges.cross++;
     this.state.board = createEmptyBoard(cfg.rows, cfg.cols);
     applyLayoutWalls(this.state.board, cfg.layout);
     this.state.firstClickDone = false;
@@ -254,7 +290,7 @@ export class GameEngine {
   }
 
   handleCellAction(r: number, c: number, isSecondaryClick = false): ActionFeedback {
-    if (this.state.isDetonating || this.state.isGameOver || this.state.shopOpen) {
+    if (this.state.isDetonating || this.state.isGameOver || this.state.shopOpen || this.state.victoryPending) {
       return { ok: false };
     }
     const cell = this.state.board[r]?.[c];
@@ -295,6 +331,7 @@ export class GameEngine {
       if (cell.wire) {
         return this.unwireCell(cell);
       }
+      if (this.isCoreLocked(cell)) return this.coreLockedFeedback();
       let wireToUse: WireModuleId | undefined = this.state.lastWireTool;
       if (this.state.charges[wireToUse] <= 0) {
         wireToUse = WIRE_MODULE_IDS.find((k) => this.state.charges[k] > 0);
@@ -327,12 +364,15 @@ export class GameEngine {
           toastTone: 'warn',
         };
       }
-      return this.useSonar(r, c);
+      const feedback = this.useSonar(r, c);
+      if (feedback.ok) this.tickBastionIfNeeded(feedback, false);
+      return feedback;
     }
 
     if (MODULES[tool].isWire) {
       const wireId = tool as WireModuleId;
       if (cell.revealed) return { ok: false };
+      if (this.isCoreLocked(cell)) return this.coreLockedFeedback();
       if (cell.armored) {
         return {
           ok: false,
@@ -427,6 +467,19 @@ export class GameEngine {
     }
     this.evaluatePostActionEndState();
     return fb;
+  }
+
+  private isCoreLocked(cell: Cell): boolean {
+    const { objective } = this.state;
+    return cell.omegaCore && objective.kind === 'omega' && objective.progress < objective.required - 1;
+  }
+
+  private coreLockedFeedback(): ActionFeedback {
+    return {
+      ok: false,
+      toast: 'Nucleo bloccato. Carica entrambi i relè con onde o raggi.',
+      toastTone: 'warn',
+    };
   }
 
   private handleTutorialClick(r: number, c: number): ActionFeedback {
@@ -689,7 +742,7 @@ export class GameEngine {
               big: true,
             },
           ],
-          toast: 'Il Nucleo rosso non si scava: piazzaci sopra una bomba! -1 Scudo.',
+          toast: 'Il Nucleo rosso non si scava. Usa onde o cariche dopo aver attivato i relè.',
           toastTone: 'danger',
         };
       }
@@ -697,6 +750,7 @@ export class GameEngine {
       cell.isMine = false;
       cell.revealed = true;
       cell.crater = true;
+      cell.bastionTarget = false;
       this.state.shields--;
       recalculateCounts(this.state.board, false);
 
@@ -856,7 +910,7 @@ export class GameEngine {
     return fb;
   }
 
-  private tickBastionIfNeeded(fb: ActionFeedback): void {
+  private tickBastionIfNeeded(fb: ActionFeedback, showToast = true): void {
     const interval = this.state.config.bastionInterval;
     if (!interval || this.state.config.anomaly !== 'bastion') return;
     if (this.state.isGameOver || this.state.tutorialMode) return;
@@ -870,9 +924,11 @@ export class GameEngine {
       );
       if (armored.length > 0) {
         fb.bastionArmored = armored;
-        fb.toast = `BASTIONE: ${armored.length} caselle blindate! Nuovi mirini attivi.`;
-        fb.toastTone = 'warn';
-      } else {
+        if (showToast) {
+          fb.toast = `BASTIONE: ${armored.length} caselle blindate! Nuovi mirini attivi.`;
+          fb.toastTone = 'warn';
+        }
+      } else if (showToast) {
         fb.toast = 'BASTIONE respinto! Hai scavato tutti i suoi bersagli in tempo!';
         fb.toastTone = 'success';
       }
@@ -880,7 +936,7 @@ export class GameEngine {
   }
 
   beginDetonation(): DetonationResolution | null {
-    if (this.state.isDetonating || this.state.isGameOver || this.state.shopOpen) {
+    if (this.state.isDetonating || this.state.isGameOver || this.state.shopOpen || this.state.victoryPending) {
       return null;
     }
     if (this.state.tutorialMode && this.state.tutorialStep !== 4) {
@@ -953,8 +1009,8 @@ export class GameEngine {
       this.state.omegaCoreAlive = false;
     }
 
-    if (!this.state.tutorialMode && res.chainCount > this.state.maxChain) {
-      this.state.maxChain = res.chainCount;
+    if (!this.state.tutorialMode) {
+      this.state.maxChain = Math.max(this.state.maxChain, res.longestChain ?? res.chainCount);
     }
 
     this.state.isDetonating = false;
@@ -989,17 +1045,15 @@ export class GameEngine {
       this.state.firstClickDone &&
       res.chainCount > 0 &&
       liveMines === 0 &&
-      !this.state.omegaCoreAlive &&
-      this.state.sectorScore < this.state.sectorTarget
+      !this.state.omegaCoreAlive
     ) {
-      totalClearBonus = Math.max(300, this.state.sectorTarget - this.state.sectorScore);
+      totalClearBonus = 100 + 20 * Math.min(this.state.sector, 6);
       this.state.sectorScore += totalClearBonus;
       this.state.totalScore += totalClearBonus;
     }
 
-    // Push Your Luck: reaching quota unlocks voluntary Extraction!
-    const meetsGoal =
-      this.state.sectorScore >= this.state.sectorTarget && !this.state.omegaCoreAlive;
+    this.updateObjective(res);
+    const meetsGoal = this.state.objective.complete;
 
     if (meetsGoal) {
       const justUnlockedExtract = !this.state.canExtract;
@@ -1044,9 +1098,37 @@ export class GameEngine {
     };
   }
 
-  /** Voluntary Push-Your-Luck extraction once quota is met. */
+  private updateObjective(res: DetonationResolution): void {
+    const objective = this.state.objective;
+    switch (objective.kind) {
+      case 'quota':
+        objective.progress = Math.min(this.state.sectorScore, objective.required);
+        break;
+      case 'relay':
+      case 'omega':
+        objective.progress = this.state.board.flat().filter((cell) => cell.relayActivated).length;
+        if (objective.kind === 'omega' && !this.state.omegaCoreAlive) objective.progress++;
+        break;
+      case 'plate':
+        objective.progress = this.state.board.flat().filter((cell) => cell.missionTarget && !cell.armored).length;
+        break;
+      case 'barrel': {
+        const perChain = new Map<number, number>();
+        for (const ev of res.events) {
+          if (ev.kind !== 'barrel_blast' || ev.chainId === undefined || !this.state.board[ev.r][ev.c].missionTarget) continue;
+          perChain.set(ev.chainId, (perChain.get(ev.chainId) ?? 0) + 1);
+        }
+        objective.progress = Math.max(objective.progress, ...perChain.values());
+        objective.bestCombo = objective.progress;
+        break;
+      }
+    }
+    objective.complete = objective.progress >= objective.required;
+  }
+
+  /** Voluntary extraction once the sector objective is complete. */
   extractFromSector(): { campaignVictory: boolean } | null {
-    if (!this.state.canExtract || this.state.isDetonating || this.state.isGameOver) {
+    if (!this.state.canExtract || this.state.isDetonating || this.state.isGameOver || this.state.victoryPending) {
       return null;
     }
     if (this.state.sector === 6 && !this.state.victoryShown) {
@@ -1077,7 +1159,7 @@ export class GameEngine {
       return;
     }
 
-    // Never lose after you already qualified to extract!
+    // Running out of resources does not revoke an unlocked extraction.
     if (this.state.canExtract) return;
 
     const wiredCount = this.getWiredCells().length;
@@ -1087,7 +1169,7 @@ export class GameEngine {
       : this.state.config.mines;
 
     if (this.state.firstClickDone && liveMines === 0) {
-      this.triggerGameOver('Non restano più mine per raggiungere l’obiettivo.');
+      this.triggerGameOver('Non restano mine con cui completare la missione.');
       return;
     }
 
@@ -1107,11 +1189,12 @@ export class GameEngine {
   // ==================== ARSENALE & PERCORSO (SHOP) ====================
 
   openShop(): ShopSummary {
+    if (this.state.shopOpen && this.state.shopSummary) return this.state.shopSummary;
     const baseReward = 65 + this.state.sector * 15;
-    const moveBonus = this.state.moves * 4;
+    const moveBonus = Math.min(54, this.state.moves * 3);
     const overkillBonus = Math.min(
-      180,
-      Math.max(0, Math.floor((this.state.sectorScore - this.state.sectorTarget) / 18)),
+      120,
+      Math.max(0, Math.floor((this.state.sectorScore - this.state.sectorTarget) / 20)),
     );
     const contractBonus = this.state.config.bonusCredits ?? 0;
     const totalEarned = baseReward + moveBonus + overkillBonus + contractBonus;

@@ -10,6 +10,7 @@ export type TileGuideId =
   | 'hotspot'
   | 'barrel'
   | 'crystal'
+  | 'relay'
   | 'wall'
   | 'armored'
   | 'bastion'
@@ -65,10 +66,10 @@ export const TILE_GUIDE_ENTRIES: TileGuideEntry[] = [
     id: 'chord_ready',
     name: 'Numero Risolto (Verde ✓)',
     shortChip: '✓ Risolto',
-    badge: 'TOCCA = APRI GRATIS',
+    badge: 'APERTURA RAPIDA',
     accent: 'emerald',
     category: 'base',
-    desc: 'Diventa verde quando hai già segnato tutte le sue mine vicine! Toccalo per aprire in un colpo tutte le caselle sicure attorno.',
+    desc: 'Il ✓ compare quando il numero dei contrassegni coincide con l’indizio. Se le mine sono segnate correttamente, apri le altre caselle in un colpo. Solo Ombra lo fa senza spendere mosse.',
     previewClasses: 'grid-cell cell-revealed num-1 chord-ready legend-tile',
     previewInnerHtml:
       '<span class="cell-num-glyph">1</span><span class="chord-check">✓</span>',
@@ -105,6 +106,17 @@ export const TILE_GUIDE_ENTRIES: TileGuideEntry[] = [
     desc: 'Scavala se è sicura (+40 ₡) oppure falla saltare in aria se sotto c’è una mina (+55 ₡) per guadagnare monete extra.',
     previewClasses: 'grid-cell cell-hidden cell-crystal legend-tile',
     previewInnerHtml: `<span class="tile-embed-icon crystal">${TILE_ICONS.crystal}</span><span class="tile-corner-tag cyan">+₡</span>`,
+  },
+  {
+    id: 'relay',
+    name: 'Relè di settore',
+    shortChip: 'Relè',
+    badge: 'ATTIVA CON UN’ONDA',
+    accent: 'cyan',
+    category: 'special',
+    desc: 'Fai passare un’onda sulla casella per attivare il relè. Puoi scavarla per leggere l’indizio e colpirla in seguito.',
+    previewClasses: 'grid-cell cell-relay legend-tile',
+    previewInnerHtml: '<span class="tile-objective-badge">RELÈ</span>',
   },
   {
     id: 'wall',
@@ -165,10 +177,10 @@ export const TILE_GUIDE_ENTRIES: TileGuideEntry[] = [
     id: 'crater',
     name: 'Cratere Bruciato',
     shortChip: 'Cratere',
-    badge: 'MINA ESPLOSA',
+    badge: 'TRACCIA DI DETONAZIONE',
     accent: 'ember',
     category: 'base',
-    desc: 'Qui c’era una mina che hai già fatto saltare! I numeri vicini si sono già abbassati di 1 automaticamente.',
+    desc: 'Qui è passata un’esplosione. Quando una mina salta, i numeri indizio attorno si aggiornano.',
     previewClasses: 'grid-cell cell-crater legend-tile',
     previewInnerHtml: TILE_ICONS.crater,
   },
@@ -202,6 +214,7 @@ export function getActiveSectorSpecialTiles(snap: GameSnapshot): TileGuideId[] {
       if (c.barrel) found.add('barrel');
       if (c.hotspot) found.add('hotspot');
       if (c.crystal) found.add('crystal');
+      if (c.relay) found.add('relay');
       if (c.armored) found.add('armored');
       if (c.bastionTarget) found.add('bastion');
       if (c.scrambled) found.add('emp');
@@ -224,6 +237,18 @@ export function inspectBoardCell(
   const cell = snap.board[r]?.[c];
   if (!cell) return null;
 
+  if (cell.relay) {
+    const g = TILE_GUIDE_BY_ID.relay;
+    return {
+      guideId: 'relay',
+      name: cell.relayActivated ? 'Relè attivato' : g.name,
+      badge: cell.relayActivated ? 'SEGNALE RICEVUTO' : g.badge,
+      accent: cell.relayActivated ? 'emerald' : g.accent,
+      iconHtml: MODULE_ICONS.arc,
+      desc: cell.relayActivated ? 'Il relè ha ricevuto un’onda.' : g.desc,
+    };
+  }
+
   if (cell.wall) {
     const g = TILE_GUIDE_BY_ID.wall;
     return {
@@ -240,11 +265,11 @@ export function inspectBoardCell(
     const g = TILE_GUIDE_BY_ID.barrel;
     return {
       guideId: 'barrel',
-      name: g.name,
-      badge: g.badge,
+      name: cell.missionTarget ? 'Barile di missione' : g.name,
+      badge: cell.missionTarget ? 'BERSAGLIO' : g.badge,
       accent: g.accent,
       iconHtml: TILE_ICONS.barrel,
-      desc: g.desc,
+      desc: cell.missionTarget ? 'Innesca i barili contrassegnati con una sola reazione a catena.' : g.desc,
     };
   }
 
@@ -252,11 +277,11 @@ export function inspectBoardCell(
     const g = TILE_GUIDE_BY_ID.armored;
     return {
       guideId: 'armored',
-      name: g.name,
-      badge: g.badge,
+      name: cell.missionTarget ? 'Piastra di sbarramento' : g.name,
+      badge: cell.missionTarget ? 'BERSAGLIO' : g.badge,
       accent: g.accent,
       iconHtml: TILE_ICONS.armor,
-      desc: g.desc,
+      desc: cell.missionTarget ? 'Colpisci la piastra con un’onda per aprire l’uscita.' : g.desc,
     };
   }
 
@@ -337,7 +362,7 @@ export function inspectBoardCell(
       accent: cell.omegaShield ? 'cyan' : 'ember',
       iconHtml: TILE_ICONS.omegaCore,
       desc: cell.omegaShield
-        ? 'Piazzaci sopra una bomba e detona per spezzare lo scudo azzurro (o distruggilo al volo con Boost ×2 / catena 4+)!'
+        ? 'Attiva i relè. Lo scudo cede con un primo colpo. Un Boost vicino già attivo o una reazione con 2 passaggi distrugge il nucleo in un colpo.'
         : 'Lo scudo è infranto! Piazzaci sopra una bomba e premi DETONA per distruggere il Boss!',
     };
   }

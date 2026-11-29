@@ -37,7 +37,7 @@ export interface ModuleLevelStats {
   c4PerAdj?: number;
   arcPerLink?: number;
   crossRange?: number;
-  ampChainBonus?: number;
+  ampNeighborBonus?: number;
   prismPerDeflect?: number;
   siphonCredits?: number;
   siphonMoves?: number;
@@ -71,9 +71,9 @@ export function getModuleStats(id: WireModuleId, level: number): ModuleLevelStat
     case 'amp':
       return {
         basePts: lv === 1 ? 50 : lv === 2 ? 80 : 110,
-        ampChainBonus: lv === 1 ? 0.75 : lv === 2 ? 1.15 : 1.6,
+        ampNeighborBonus: lv === 1 ? 1 : lv === 2 ? 1.2 : 1.4,
         nextUpgradeSummary:
-          lv === 1 ? '80 pt base · +1.15× alla catena' : '110 pt base · +1.60× alla catena',
+          lv === 1 ? '80 pt base · ×2.2 alle esplosioni vicine' : '110 pt base · ×2.4 alle esplosioni vicine',
       };
     case 'prism':
       return {
@@ -164,9 +164,9 @@ export const MODULES: Record<ToolId, ModuleDefinition> = {
     accent: 'gold',
     isWire: true,
     basePoints: 50,
-    summary: 'Raddoppia (×2) le esplosioni vicine e alza la combo! Piazzalo #1.',
+    summary: 'Dopo lo scoppio raddoppia i punti delle esplosioni vicine.',
     description:
-      'Raddoppia i punti di tutte le altre bombe nell’area 3×3 attorno a sé e potenzia la catena. Piazzalo per primo!',
+      'Piazzalo prima delle bombe vicine: dopo lo scoppio raddoppia i punti nell’area 3×3 attorno a sé.',
   },
   prism: {
     id: 'prism',
@@ -178,7 +178,7 @@ export const MODULES: Record<ToolId, ModuleDefinition> = {
     basePoints: 65,
     summary: 'Piega un Fulmine a 90° attorno ai pilastri: catene ad angolo!',
     description:
-      'Devia un Fulmine in arrivo di 90° verso qualsiasi altra bomba sulla linea perpendicolare — perfetto per aggirare i muri!',
+      'Piazzalo dopo il Fulmine che lo raggiunge. Devia la scossa di 90° verso una bomba sulla linea perpendicolare.',
   },
   siphon: {
     id: 'siphon',

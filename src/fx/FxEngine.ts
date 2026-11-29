@@ -1,6 +1,7 @@
 import { computeArcNetwork } from '../engine/DetonationResolver';
 import type { Cell, GameSnapshot, WireModuleId } from '../types/game';
 import { getModuleStats, MODULES } from '../data/modules';
+import { REDUCED_MOTION_QUERY } from './motion';
 
 interface CellGeometry {
   x: number;
@@ -32,10 +33,7 @@ interface Shockwave {
 }
 
 interface Beam {
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
+  points: { x: number; y: number }[];
   color: string;
   jagged: boolean;
   life: number;
@@ -81,13 +79,17 @@ function drawRoundedRect(
 
 export class FxEngine {
   private canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
+  private ctx: CanvasRenderingContext2D | null;
   private wrapper: HTMLElement;
   private flashEl: HTMLElement;
   private gridEl: HTMLElement;
   private getState: () => GameSnapshot;
   private getHovered: () => { r: number; c: number } | null;
 
+  private readonly motion = window.matchMedia(REDUCED_MOTION_QUERY);
+  private readonly listeners = new AbortController();
+  private resizeObserver: ResizeObserver | null = null;
+  private preview: ReturnType<FxEngine['buildPreview']> | null = null;
   private cellCache = new Map<string, CellGeometry>();
   private cssWidth = 1;
   private cssHeight = 1;
@@ -97,10 +99,14 @@ export class FxEngine {
   private popups: Popup[] = [];
   private lastSparkTs = 0;
   private lastEmberTs = 0;
+  private lastFrameTs = 0;
+  private emberUntil = 0;
+  private lastFlashTs = -Infinity;
   private rafId = 0;
   private shakeTimer = 0;
   private flashTimer = 0;
-  private highlightedBarrel: { r: number; c: number; until: number } | null = null;
+  private barrelTimer = 0;
+  private highlightedBarrel: { r: number; c: number } | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -111,25 +117,32 @@ export class FxEngine {
     getHovered: () => { r: number; c: number } | null,
   ) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d')!;
+    this.ctx = canvas.getContext('2d');
     this.wrapper = wrapper;
     this.flashEl = flashEl;
     this.gridEl = gridEl;
     this.getState = getState;
     this.getHovered = getHovered;
 
+    if (!this.ctx) return;
     this.syncLayout();
-    window.addEventListener('resize', () => this.syncLayout());
+    const { signal } = this.listeners;
+    window.addEventListener('resize', () => this.syncLayout(), { signal });
+    this.motion.addEventListener('change', () => this.clearEffects(), { signal });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.clearEffects();
+      else this.invalidatePreviews();
+    }, { signal });
     if (typeof ResizeObserver !== 'undefined') {
-      const ro = new ResizeObserver(() => this.syncLayout());
-      ro.observe(this.wrapper);
-      ro.observe(this.gridEl);
+      this.resizeObserver = new ResizeObserver(() => this.syncLayout());
+      this.resizeObserver.observe(this.wrapper);
+      this.resizeObserver.observe(this.gridEl);
     }
-    this.rafId = requestAnimationFrame((ts) => this.loop(ts));
   }
 
   /** Rebuilds canvas backing size and O(1) cell geometry cache (never called inside rAF). */
   syncLayout(): void {
+    if (!this.ctx) return;
     const rect = this.wrapper.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.cssWidth = Math.max(1, rect.width);
@@ -140,9 +153,8 @@ export class FxEngine {
 
     this.cellCache.clear();
     const cRect = this.canvas.getBoundingClientRect();
-    const children = this.gridEl.children;
-    for (let i = 0; i < children.length; i++) {
-      const el = children[i] as HTMLElement;
+    const cells = this.gridEl.querySelectorAll<HTMLElement>('.grid-cell[data-r][data-c]');
+    for (const el of cells) {
       const r = el.dataset.r;
       const c = el.dataset.c;
       if (r === undefined || c === undefined) continue;
@@ -153,6 +165,22 @@ export class FxEngine {
         size: eRect.width,
       });
     }
+    this.invalidatePreviews();
+  }
+
+  isMotionReduced(): boolean {
+    return this.motion.matches;
+  }
+
+  invalidatePreviews(): void {
+    this.preview = null;
+    this.requestFrame();
+  }
+
+  private requestFrame(): void {
+    if (this.ctx && !this.rafId && !document.hidden) {
+      this.rafId = requestAnimationFrame(this.loop);
+    }
   }
 
   private getCenter(r: number, c: number): CellGeometry {
@@ -160,7 +188,22 @@ export class FxEngine {
   }
 
   spawnExplosion(r: number, c: number, color = '#e4b15a', scale = 1): void {
+    if (!this.ctx || document.hidden) return;
     const { x, y, size } = this.getCenter(r, c);
+    this.requestFrame();
+    if (this.motion.matches) {
+      this.shockwaves.push({
+        x,
+        y,
+        radius: size * 0.36,
+        maxRadius: size * 0.36,
+        alpha: 0.6,
+        lineWidth: 2.4,
+        color,
+      });
+      return;
+    }
+    this.emberUntil = performance.now() + 2600;
     this.shockwaves.push({
       x,
       y,
@@ -205,6 +248,7 @@ export class FxEngine {
     c2: number,
     style: 'arc' | 'prism' | 'cross' | 'omega',
   ): void {
+    if (!this.ctx || document.hidden) return;
     const p1 = this.getCenter(r1, c1);
     const p2 = this.getCenter(r2, c2);
     const color =
@@ -215,44 +259,76 @@ export class FxEngine {
           : style === 'omega'
             ? '#ff4d2e'
             : '#ff6b4a';
+    const jagged = !this.motion.matches && (style === 'arc' || style === 'prism');
+    const points = [{ x: p1.x, y: p1.y }];
+    if (jagged) {
+      const steps = 8;
+      const variation = Math.min(12, p1.size * 0.24);
+      for (let s = 1; s < steps; s++) {
+        const f = s / steps;
+        points.push({
+          x: p1.x + (p2.x - p1.x) * f + (Math.random() - 0.5) * variation,
+          y: p1.y + (p2.y - p1.y) * f + (Math.random() - 0.5) * variation,
+        });
+      }
+    }
+    points.push({ x: p2.x, y: p2.y });
     this.beams.push({
-      x1: p1.x,
-      y1: p1.y,
-      x2: p2.x,
-      y2: p2.y,
+      points,
       color,
-      jagged: style === 'arc' || style === 'prism',
-      life: 1,
+      jagged,
+      life: this.motion.matches ? 0.68 : 1,
       decay: 0.028,
     });
+    this.requestFrame();
   }
 
   spawnPopup(r: number, c: number, text: string, color = '#e4b15a', big = false): void {
+    if (!this.ctx || document.hidden) return;
     const { x, y } = this.getCenter(r, c);
+    const reduced = this.motion.matches;
     const nearby = this.popups.filter(
       (p) => p.life > 0.72 && Math.abs(p.x - x) < 28 && Math.abs(p.y - y) < 34,
     ).length;
+    this.ctx.font = `700 ${big ? 16 : 13}px "JetBrains Mono", monospace`;
+    const inset = Math.min(this.cssWidth / 2, this.ctx.measureText(text).width / 2 + 4);
+    const variedX = x + (reduced ? 0 : (Math.random() - 0.5) * 6);
     this.popups.push({
-      x: x + (Math.random() - 0.5) * 6,
-      y: y - 5 - nearby * 18,
-      vy: -0.95,
+      x: Math.max(inset, Math.min(this.cssWidth - inset, variedX)),
+      y: Math.max(14, y - 5 - nearby * 18),
+      vy: reduced ? 0 : -0.95,
       text,
       color,
       big,
       life: 1,
       decay: 0.0155,
     });
+    this.requestFrame();
   }
 
   clearEffects(): void {
+    cancelAnimationFrame(this.rafId);
+    this.rafId = 0;
+    this.lastFrameTs = 0;
+    this.emberUntil = 0;
+    window.clearTimeout(this.barrelTimer);
+    window.clearTimeout(this.flashTimer);
+    window.clearTimeout(this.shakeTimer);
+    this.flashEl.style.opacity = '0';
+    this.wrapper.style.transform = '';
     this.particles = [];
     this.shockwaves = [];
     this.beams = [];
     this.popups = [];
     this.highlightedBarrel = null;
+    this.ctx?.clearRect(0, 0, this.cssWidth, this.cssHeight);
+    this.invalidatePreviews();
   }
 
   flashBoard(color = 'rgba(228, 177, 90, 0.22)'): void {
+    const now = performance.now();
+    if (this.motion.matches || document.hidden || now - this.lastFlashTs < 340) return;
+    this.lastFlashTs = now;
     this.flashEl.style.background = color;
     this.flashEl.style.opacity = '1';
     window.clearTimeout(this.flashTimer);
@@ -262,12 +338,13 @@ export class FxEngine {
   }
 
   shakeBoard(intensity = 6): void {
+    if (this.motion.matches || document.hidden) return;
     const dx = (Math.random() - 0.5) * intensity * 2;
     const dy = (Math.random() - 0.5) * intensity * 2;
     this.wrapper.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
     window.clearTimeout(this.shakeTimer);
     this.shakeTimer = window.setTimeout(() => {
-      this.wrapper.style.transform = 'translate(0, 0)';
+      this.wrapper.style.transform = '';
     }, 65);
   }
 
@@ -296,13 +373,7 @@ export class FxEngine {
     });
   }
 
-  private spawnCraterEmbers(board: Cell[][]): void {
-    const craters: Cell[] = [];
-    for (const row of board) {
-      for (const cell of row) {
-        if (cell.crater) craters.push(cell);
-      }
-    }
+  private spawnCraterEmbers(craters: Cell[]): void {
     if (craters.length === 0) return;
     const target = craters[Math.floor(Math.random() * craters.length)];
     const { x, y, size } = this.getCenter(target.r, target.c);
@@ -320,20 +391,61 @@ export class FxEngine {
     });
   }
 
-  private drawTacticalPreviews(ctx: CanvasRenderingContext2D, snap: GameSnapshot): void {
-    if (!snap.board.length || snap.isDetonating) return;
-
+  private buildPreview(snap: GameSnapshot) {
     const wired: Cell[] = [];
+    const barrels: Cell[] = [];
+    const craters: Cell[] = [];
     for (const row of snap.board) {
       for (const cell of row) {
         if (cell.wire) wired.push(cell);
+        if (cell.barrel) barrels.push(cell);
+        if (cell.crater) craters.push(cell);
       }
     }
 
-    const t = performance.now() / 1000;
+    const allowDiag = snap.relics.includes('arc_diag');
+    const segments = computeArcNetwork(wired, allowDiag, snap.board).segments;
+    const hover = this.getHovered();
+    const cell = hover && snap.board[hover.r]?.[hover.c];
+    const tool = snap.activeTool;
+    const available = cell && !cell.revealed && !cell.armored && !cell.wall && !cell.barrel;
+    const ghost =
+      available && MODULES[tool].isWire && !cell.wire && snap.charges[tool as WireModuleId] > 0
+        ? cell
+        : null;
+    const segmentKey = (s: (typeof segments)[number]) => `${s.from.r},${s.from.c}-${s.to.r},${s.to.c}`;
+    const existing = new Set(segments.map(segmentKey));
+    const ghostSegments = ghost
+      ? computeArcNetwork(
+          [...wired, { r: ghost.r, c: ghost.c, wire: tool as WireModuleId }],
+          allowDiag,
+          snap.board,
+        ).segments.filter((s) => !existing.has(segmentKey(s)))
+      : [];
+    return {
+      wired,
+      barrels,
+      craters,
+      segments,
+      hover,
+      ghost,
+      ghostSegments,
+      sonar: available && tool === 'sonar' && snap.charges.sonar > 0 ? cell : null,
+    };
+  }
+
+  private drawTacticalPreviews(
+    ctx: CanvasRenderingContext2D,
+    snap: GameSnapshot,
+    preview: ReturnType<FxEngine['buildPreview']>,
+    ts: number,
+  ): void {
+    if (!snap.board.length || snap.isDetonating) return;
+
+    const { wired, barrels, segments, hover, ghost, ghostSegments, sonar } = preview;
+    const t = this.motion.matches ? 0 : ts / 1000;
     const rows = snap.board.length;
     const cols = snap.board[0]?.length ?? 0;
-    const allowDiag = snap.relics.includes('arc_diag');
     const ampRadius = snap.relics.includes('thermal_amp') ? 2 : 1;
     const baseCrossRange =
       getModuleStats('cross', snap.moduleLevels.cross).crossRange ?? 2;
@@ -357,7 +469,7 @@ export class FxEngine {
       ctx.strokeStyle = stroke;
       ctx.lineWidth = width;
       ctx.setLineDash(dash);
-      if (animate) ctx.lineDashOffset = -t * 20;
+      ctx.lineDashOffset = animate ? -t * 20 : 0;
       for (const [dr, dc] of dirs) {
         let er = r;
         let ec = c;
@@ -402,8 +514,7 @@ export class FxEngine {
     }
 
     // C. Existing Arc + Prism 90° deflected network (wall-aware)
-    const net = computeArcNetwork(wired, allowDiag, snap.board);
-    for (const seg of net.segments) {
+    for (const seg of segments) {
       const pa = this.getCenter(seg.from.r, seg.from.c);
       const pb = this.getCenter(seg.to.r, seg.to.c);
       ctx.strokeStyle = seg.isDeflected
@@ -422,99 +533,75 @@ export class FxEngine {
     }
 
     // C2. Gas Barrel 3x3 Blast Zone Preview (when chain-armed, hovered, or tapped!)
-    const hov = this.getHovered();
-    const nowMs = performance.now();
-    const tapBarrel =
-      this.highlightedBarrel && this.highlightedBarrel.until > nowMs
-        ? this.highlightedBarrel
-        : null;
+    const tapBarrel = this.highlightedBarrel;
+    for (const { r, c } of barrels) {
+      const isHovered = Boolean(hover && hover.r === r && hover.c === c);
+      const isTapped = Boolean(tapBarrel && tapBarrel.r === r && tapBarrel.c === c);
+      const isChainArmed = wired.some(
+        (w) => Math.abs(w.r - r) <= 1 && Math.abs(w.c - c) <= 1,
+      );
+      if (!isHovered && !isTapped && !isChainArmed) continue;
 
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        if (!snap.board[r][c].barrel) continue;
-        const isHovered = Boolean(hov && hov.r === r && hov.c === c);
-        const isTapped = Boolean(tapBarrel && tapBarrel.r === r && tapBarrel.c === c);
-        const isChainArmed = wired.some(
-          (w) => Math.abs(w.r - r) <= 1 && Math.abs(w.c - c) <= 1,
-        );
-        if (!isHovered && !isTapped && !isChainArmed) continue;
-
-        const center = this.getCenter(r, c);
-        const span = center.size * 3 + 8;
-        const emphasis = isHovered || isTapped;
-        ctx.strokeStyle = emphasis
-          ? 'rgba(255, 168, 64, 0.92)'
-          : 'rgba(255, 118, 48, 0.68)';
-        ctx.fillStyle = emphasis
-          ? 'rgba(255, 118, 48, 0.14)'
-          : 'rgba(255, 118, 48, 0.08)';
-        ctx.lineWidth = emphasis ? 2.2 : 1.7;
-        ctx.setLineDash([5, 4]);
-        ctx.lineDashOffset = -t * 22;
-        drawRoundedRect(ctx, center.x - span / 2, center.y - span / 2, span, span, 8);
-        ctx.fill();
-        ctx.stroke();
-      }
+      const center = this.getCenter(r, c);
+      const span = center.size * 3 + 8;
+      const emphasis = isHovered || isTapped;
+      ctx.strokeStyle = emphasis
+        ? 'rgba(255, 168, 64, 0.92)'
+        : 'rgba(255, 118, 48, 0.68)';
+      ctx.fillStyle = emphasis
+        ? 'rgba(255, 118, 48, 0.14)'
+        : 'rgba(255, 118, 48, 0.08)';
+      ctx.lineWidth = emphasis ? 2.2 : 1.7;
+      ctx.setLineDash([5, 4]);
+      ctx.lineDashOffset = -t * 22;
+      drawRoundedRect(ctx, center.x - span / 2, center.y - span / 2, span, span, 8);
+      ctx.fill();
+      ctx.stroke();
     }
 
     // D. Ghost Hover Projection
-    if (hov && snap.firstClickDone) {
-      const cell = snap.board[hov.r]?.[hov.c];
-      if (cell && !cell.revealed && !cell.armored && !cell.wall && !cell.barrel) {
-        const tool = snap.activeTool;
-        if (tool === 'sonar' && snap.charges.sonar > 0) {
-          const center = this.getCenter(hov.r, hov.c);
-          const span = center.size * 3 + 8;
-          ctx.strokeStyle = 'rgba(74, 222, 128, 0.78)';
-          ctx.fillStyle = 'rgba(74, 222, 128, 0.1)';
-          ctx.lineWidth = 2;
-          ctx.setLineDash([4, 4]);
-          drawRoundedRect(ctx, center.x - span / 2, center.y - span / 2, span, span, 8);
-          ctx.fill();
-          ctx.stroke();
-        } else if (
-          MODULES[tool].isWire &&
-          !cell.wire &&
-          snap.charges[tool as WireModuleId] > 0
-        ) {
-          if (tool === 'amp') {
-            const center = this.getCenter(hov.r, hov.c);
-            const span = center.size * (ampRadius * 2 + 1) + ampRadius * 8;
-            ctx.strokeStyle = 'rgba(240, 200, 92, 0.45)';
-            ctx.fillStyle = 'rgba(240, 200, 92, 0.06)';
-            ctx.lineWidth = 1.6;
-            ctx.setLineDash([3, 4]);
-            drawRoundedRect(ctx, center.x - span / 2, center.y - span / 2, span, span, 8);
-            ctx.fill();
-            ctx.stroke();
-          } else if (tool === 'cross') {
-            drawCrossRays(hov.r, hov.c, 'rgba(255, 93, 71, 0.48)', 2, [3, 4], false);
-          }
+    if (snap.firstClickDone && sonar) {
+      const center = this.getCenter(sonar.r, sonar.c);
+      const span = center.size * 3 + 8;
+      ctx.strokeStyle = 'rgba(74, 222, 128, 0.78)';
+      ctx.fillStyle = 'rgba(74, 222, 128, 0.1)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 4]);
+      ctx.lineDashOffset = 0;
+      drawRoundedRect(ctx, center.x - span / 2, center.y - span / 2, span, span, 8);
+      ctx.fill();
+      ctx.stroke();
+    }
+    if (snap.firstClickDone && ghost) {
+      const tool = snap.activeTool;
+      if (tool === 'amp') {
+        const center = this.getCenter(ghost.r, ghost.c);
+        const span = center.size * (ampRadius * 2 + 1) + ampRadius * 8;
+        ctx.strokeStyle = 'rgba(240, 200, 92, 0.45)';
+        ctx.fillStyle = 'rgba(240, 200, 92, 0.06)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([3, 4]);
+        ctx.lineDashOffset = 0;
+        drawRoundedRect(ctx, center.x - span / 2, center.y - span / 2, span, span, 8);
+        ctx.fill();
+        ctx.stroke();
+      } else if (tool === 'cross') {
+        drawCrossRays(ghost.r, ghost.c, 'rgba(255, 93, 71, 0.48)', 2, [3, 4], false);
+      }
 
-          const hyp = [
-            ...wired.map((w) => ({ r: w.r, c: w.c, wire: w.wire })),
-            { r: hov.r, c: hov.c, wire: tool as WireModuleId },
-          ];
-          const hypNet = computeArcNetwork(hyp, allowDiag, snap.board);
-          const existingKeys = new Set(
-            net.segments.map((s) => `${s.from.r},${s.from.c}-${s.to.r},${s.to.c}`),
-          );
-          for (const seg of hypNet.segments) {
-            const k = `${seg.from.r},${seg.from.c}-${seg.to.r},${seg.to.c}`;
-            if (existingKeys.has(k)) continue;
-            const pa = this.getCenter(seg.from.r, seg.from.c);
-            const pb = this.getCenter(seg.to.r, seg.to.c);
-            ctx.strokeStyle = seg.isDeflected
-              ? 'rgba(224, 242, 254, 0.55)'
-              : 'rgba(88, 196, 220, 0.55)';
-            ctx.lineWidth = 2;
-            ctx.setLineDash([4, 5]);
-            ctx.beginPath();
-            ctx.moveTo(pa.x, pa.y);
-            ctx.lineTo(pb.x, pb.y);
-            ctx.stroke();
-          }
-        }
+      for (const seg of ghostSegments) {
+        const pa = this.getCenter(seg.from.r, seg.from.c);
+        const pb = this.getCenter(seg.to.r, seg.to.c);
+        ctx.strokeStyle = seg.isDeflected
+          ? 'rgba(224, 242, 254, 0.55)'
+          : 'rgba(88, 196, 220, 0.55)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 5]);
+        ctx.lineDashOffset = 0;
+        ctx.beginPath();
+        ctx.moveTo(pa.x, pa.y);
+        ctx.lineTo(pb.x, pb.y);
+        ctx.stroke();
       }
     }
 
@@ -523,77 +610,76 @@ export class FxEngine {
 
   /** Pulses a barrel's 3x3 blast zone preview on touch/tap. */
   highlightBarrelZone(r: number, c: number, durationMs = 2400): void {
-    this.highlightedBarrel = { r, c, until: performance.now() + durationMs };
+    this.highlightedBarrel = { r, c };
+    this.requestFrame();
+    window.clearTimeout(this.barrelTimer);
+    this.barrelTimer = window.setTimeout(() => {
+      this.highlightedBarrel = null;
+      this.requestFrame();
+    }, durationMs);
   }
 
-  private loop(ts: number): void {
+  private loop = (ts: number): void => {
+    this.rafId = 0;
     const ctx = this.ctx;
+    if (!ctx || document.hidden) return;
     const snap = this.getState();
+    const preview = this.preview ??= this.buildPreview(snap);
+    const frames = this.lastFrameTs ? Math.min(3, (ts - this.lastFrameTs) / (1000 / 60)) : 1;
+    this.lastFrameTs = ts;
     ctx.clearRect(0, 0, this.cssWidth, this.cssHeight);
 
-    if (ts - this.lastSparkTs > 190 && !snap.isDetonating) {
+    const animate = !snap.isDetonating && !this.motion.matches && !snap.shopOpen && !snap.isGameOver;
+    const hasEmbers = animate && ts < this.emberUntil && preview.craters.length > 0;
+    if (animate && ts - this.lastSparkTs > 190) {
       this.lastSparkTs = ts;
-      const wired: Cell[] = [];
-      for (const row of snap.board) {
-        for (const cell of row) {
-          if (cell.wire) wired.push(cell);
-        }
-      }
-      this.spawnAmbientSparks(wired);
+      this.spawnAmbientSparks(preview.wired);
     }
 
-    if (ts - this.lastEmberTs > 420 && !snap.isDetonating) {
+    if (hasEmbers && ts - this.lastEmberTs > 420) {
       this.lastEmberTs = ts;
-      this.spawnCraterEmbers(snap.board);
+      this.spawnCraterEmbers(preview.craters);
     }
 
-    this.drawTacticalPreviews(ctx, snap);
+    this.drawTacticalPreviews(ctx, snap, preview, ts);
 
     // Beams
     for (let i = this.beams.length - 1; i >= 0; i--) {
       const b = this.beams[i];
+      b.life -= b.decay * frames;
+      if (b.life <= 0) {
+        this.beams.splice(i, 1);
+        continue;
+      }
       ctx.save();
       ctx.globalAlpha = Math.max(0, b.life);
 
-      const pts = [{ x: b.x1, y: b.y1 }];
-      if (b.jagged) {
-        const steps = 8;
-        for (let s = 1; s < steps; s++) {
-          const f = s / steps;
-          pts.push({
-            x: b.x1 + (b.x2 - b.x1) * f + (Math.random() - 0.5) * 13,
-            y: b.y1 + (b.y2 - b.y1) * f + (Math.random() - 0.5) * 13,
-          });
-        }
-      }
-      pts.push({ x: b.x2, y: b.y2 });
-
       ctx.strokeStyle = b.color;
       ctx.shadowColor = b.color;
-      ctx.shadowBlur = 14;
-      ctx.lineWidth = b.jagged ? 5.2 : 7.5;
+      ctx.shadowBlur = this.motion.matches ? 0 : 14;
+      ctx.lineWidth = this.motion.matches ? 4 : b.jagged ? 5.2 : 7.5;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      ctx.moveTo(b.points[0].x, b.points[0].y);
+      for (let j = 1; j < b.points.length; j++) {
+        const point = b.points[j];
+        ctx.lineTo(point.x, point.y);
+      }
       ctx.stroke();
 
       ctx.strokeStyle = '#ffffff';
       ctx.shadowBlur = 0;
       ctx.lineWidth = b.jagged ? 2 : 2.8;
-      ctx.beginPath();
-      pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
       ctx.stroke();
 
       ctx.restore();
-      b.life -= b.decay;
-      if (b.life <= 0) this.beams.splice(i, 1);
     }
 
     // Shockwaves
     for (let i = this.shockwaves.length - 1; i >= 0; i--) {
       const s = this.shockwaves[i];
-      s.radius += (s.maxRadius - s.radius) * 0.22;
-      s.alpha -= 0.045;
+      s.radius += (s.maxRadius - s.radius) * (1 - 0.78 ** frames);
+      s.alpha -= 0.045 * frames;
       if (s.alpha <= 0) {
         this.shockwaves.splice(i, 1);
         continue;
@@ -611,13 +697,14 @@ export class FxEngine {
     // Particles & Crater smoke
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
-      p.x += p.vx;
-      p.y += p.vy;
+      p.x += p.vx * frames;
+      p.y += p.vy * frames;
       if (!p.smoke) {
-        p.vx *= 0.94;
-        p.vy *= 0.94;
+        const friction = 0.94 ** frames;
+        p.vx *= friction;
+        p.vy *= friction;
       }
-      p.life -= p.decay;
+      p.life -= p.decay * frames;
       if (p.life <= 0) {
         this.particles.splice(i, 1);
         continue;
@@ -639,8 +726,8 @@ export class FxEngine {
     // Floating popups
     for (let i = this.popups.length - 1; i >= 0; i--) {
       const pop = this.popups[i];
-      pop.y += pop.vy;
-      pop.life -= pop.decay;
+      pop.y += pop.vy * frames;
+      pop.life -= pop.decay * frames;
       if (pop.life <= 0) {
         this.popups.splice(i, 1);
         continue;
@@ -651,16 +738,31 @@ export class FxEngine {
       ctx.textAlign = 'center';
       ctx.lineWidth = 4;
       ctx.strokeStyle = 'rgba(7, 9, 14, 0.95)';
-      ctx.strokeText(pop.text, pop.x, pop.y);
+      ctx.strokeText(pop.text, pop.x, Math.max(14, pop.y));
       ctx.fillStyle = pop.color;
-      ctx.fillText(pop.text, pop.x, pop.y);
+      ctx.fillText(pop.text, pop.x, Math.max(14, pop.y));
       ctx.restore();
     }
 
-    this.rafId = requestAnimationFrame((nextTs) => this.loop(nextTs));
-  }
+    const animatingPreview = animate && (
+      preview.wired.length > 0 || this.highlightedBarrel ||
+      preview.barrels.some((barrel) => barrel.r === preview.hover?.r && barrel.c === preview.hover.c)
+    );
+    if (
+      animatingPreview || hasEmbers || this.beams.length ||
+      this.shockwaves.length || this.particles.length || this.popups.length
+    ) {
+      this.requestFrame();
+    } else {
+      this.lastFrameTs = 0;
+    }
+  };
 
   destroy(): void {
+    this.listeners.abort();
+    this.resizeObserver?.disconnect();
+    this.clearEffects();
     cancelAnimationFrame(this.rafId);
+    this.rafId = 0;
   }
 }

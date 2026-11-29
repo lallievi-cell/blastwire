@@ -48,6 +48,149 @@ describe('DetonationResolver & Fair Estimator', () => {
     expect(estA).toEqual(estB);
   });
 
+  it('does not access mine flags or covered numbers when forecasting a chain', () => {
+    const board = createEmptyBoard(5, 5);
+    board[2][1].wire = 'cross';
+    board[2][1].wireOrder = 1;
+    board[2][2].barrel = true;
+    for (const cell of board.flat()) {
+      Object.defineProperty(cell, 'isMine', {
+        get: () => { throw new Error('Read a hidden mine flag'); },
+      });
+      Object.defineProperty(cell, 'adjMines', {
+        get: () => { throw new Error('Read a covered number'); },
+      });
+    }
+
+    const estimate = estimateSalvo(board, getWiredCells(board), makeCtx());
+    expect(estimate.totalPoints).toBeGreaterThan(estimate.steps[0].points);
+  });
+
+  it('does not reward disconnected wires for being put in the same salvo', () => {
+    const board = createEmptyBoard(5, 5);
+    board[0][0].isMine = true;
+    board[0][0].wire = 'amp';
+    board[0][0].wireOrder = 1;
+    board[4][4].isMine = true;
+    board[4][4].wire = 'c4';
+    board[4][4].wireOrder = 2;
+    const wires = getWiredCells(board);
+    const ctx = makeCtx({ relics: ['unstable_core', 'chain_overdrive'] });
+
+    const estimate = estimateSalvo(board, wires, ctx);
+    const result = resolveDetonation(board, wires, ctx);
+
+    expect(estimate.steps.map((step) => step.chainMult)).toEqual([1, 1]);
+    expect(estimate.steps.map((step) => step.localMult)).toEqual([1, 1]);
+    expect(result.salvoPoints).toBe(57 + 69);
+    expect(result.longestChain).toBe(1);
+    expect(estimate.totalPoints).toBe(result.salvoPoints);
+  });
+
+  it('powers later fuses through physical impacts and forecasts the same impact scores', () => {
+    const board = createEmptyBoard(5, 5);
+    board[2][1].isMine = true;
+    board[2][1].wire = 'cross';
+    board[2][1].wireOrder = 1;
+    board[2][2].barrel = true;
+    board[3][3].isMine = true;
+    board[3][3].wire = 'c4';
+    board[3][3].wireOrder = 2;
+    const wires = getWiredCells(board);
+
+    const estimate = estimateSalvo(board, wires, makeCtx());
+    const result = resolveDetonation(board, wires, makeCtx());
+    const blasts = result.events.filter(
+      (event) => event.kind === 'blast' || event.kind === 'barrel_blast',
+    );
+    expect(blasts.map((event) => event.salvoMult)).toEqual([1, 1.55, 2.1]);
+    expect(estimate.totalPoints).toBe(result.salvoPoints);
+    expect(estimate.steps[1].chainMult).toBe(2.1);
+  });
+
+  it('gives physically connected barrels the same origin and independent barrels separate origins', () => {
+    const board = createEmptyBoard(7, 7);
+    board[0][0].isMine = true;
+    board[0][0].wire = 'c4';
+    board[0][0].wireOrder = 1;
+    board[0][1].barrel = true;
+    board[0][2].barrel = true;
+    board[5][5].isMine = true;
+    board[5][5].wire = 'c4';
+    board[5][5].wireOrder = 2;
+    board[6][6].barrel = true;
+
+    const result = resolveDetonation(board, getWiredCells(board), makeCtx());
+    const barrels = result.events.filter((event) => event.kind === 'barrel_blast');
+    expect(barrels.map((event) => event.chainId)).toEqual([1, 1, 2]);
+    expect(result.chainCount).toBe(5);
+    expect(result.longestChain).toBe(3);
+  });
+
+  it('keeps Omega protected until a wave activates every relay', () => {
+    const board = createEmptyBoard(7, 7);
+    board[3][2].isMine = true;
+    board[3][2].wire = 'cross';
+    board[3][2].wireOrder = 1;
+    board[3][1].relay = true;
+    board[2][2].relay = true;
+    board[3][3].isMine = true;
+    board[3][3].omegaCore = true;
+    board[3][3].omegaShield = true;
+    board[3][3].wire = 'c4';
+    board[3][3].wireOrder = 2;
+    const wires = getWiredCells(board);
+    const ctx = makeCtx({ anomaly: 'omega' });
+    const unlockedEstimate = estimateSalvo(board, wires, ctx);
+    const unlocked = resolveDetonation(board, wires, ctx);
+    expect(unlockedEstimate.missionImpacts?.relayHits).toEqual([{ r: 2, c: 2 }, { r: 3, c: 1 }]);
+    expect(unlocked.events.filter((event) => event.kind === 'relay_hit')).toHaveLength(2);
+    expect(unlocked.events.some((event) => event.kind === 'omega_shield_break')).toBe(true);
+
+    board[2][2].relay = false;
+    board[6][6].relay = true;
+    const locked = resolveDetonation(board, wires, ctx);
+    expect(locked.events.some((event) => event.kind === 'omega_shield_break')).toBe(false);
+    expect(locked.endBoardSnapshot[3][3].omegaShield).toBe(true);
+  });
+
+  it('does not bypass Omega’s shield using three separate manual detonations', () => {
+    const board = createEmptyBoard(7, 7);
+    for (const [index, [r, c]] of [[0, 0], [0, 6], [6, 0], [3, 3]].entries()) {
+      const cell = board[r][c];
+      cell.isMine = true;
+      cell.wire = 'c4';
+      cell.wireOrder = index + 1;
+    }
+    board[3][3].omegaCore = true;
+    board[3][3].omegaShield = true;
+
+    const result = resolveDetonation(board, getWiredCells(board), makeCtx({ anomaly: 'omega' }));
+    expect(result.omegaCoreDestroyed).toBe(false);
+    expect(result.events.some((event) => event.kind === 'omega_shield_break')).toBe(true);
+    expect(result.longestChain).toBe(1);
+  });
+
+  it('breaks Bastion armor and propagates to the mine underneath', () => {
+    const board = createEmptyBoard(5, 5);
+    board[2][1].isMine = true;
+    board[2][1].wire = 'cross';
+    board[2][1].wireOrder = 1;
+    board[2][2].isMine = true;
+    board[2][2].armored = true;
+    const wires = getWiredCells(board);
+
+    const estimate = estimateSalvo(board, wires, makeCtx());
+    const result = resolveDetonation(board, wires, makeCtx());
+    const armorHit = result.events.findIndex((event) => event.kind === 'armor_break');
+    const hiddenBlast = result.events.findIndex(
+      (event) => event.kind === 'blast' && event.blastType === 'secondary',
+    );
+    expect(armorHit).toBeGreaterThan(-1);
+    expect(hiddenBlast).toBeGreaterThan(armorHit);
+    expect(estimate.totalPoints).toBeLessThan(result.salvoPoints);
+  });
+
   it('rewards intentional wire order: wiring Amp before Hotspot yields higher score', () => {
     const setup = (ampFirst: boolean) => {
       const board = createEmptyBoard(5, 5);
@@ -97,6 +240,28 @@ describe('DetonationResolver & Fair Estimator', () => {
     const res = resolveDetonation(board, getWiredCells(board), makeCtx());
     expect(res.chainCount).toBe(5);
     expect(res.events.some((e) => e.kind === 'beam' && e.beamStyle === 'prism')).toBe(true);
+  });
+
+  it('fires a Prism only when it receives a beam before its fuse', () => {
+    const board = createEmptyBoard(6, 6);
+    board[1][1].isMine = true;
+    board[1][1].wire = 'arc';
+    board[1][1].wireOrder = 2;
+    board[1][4].isMine = true;
+    board[1][4].wire = 'prism';
+    board[1][4].wireOrder = 1;
+    board[4][4].isMine = true;
+    board[4][4].wire = 'c4';
+    board[4][4].wireOrder = 3;
+    board[3][4].isMine = true;
+
+    const early = resolveDetonation(board, getWiredCells(board), makeCtx());
+    expect(early.endBoardSnapshot[3][4].isMine).toBe(true);
+    board[1][1].wireOrder = 1;
+    board[1][4].wireOrder = 2;
+    const powered = resolveDetonation(board, getWiredCells(board), makeCtx());
+    expect(powered.endBoardSnapshot[3][4].isMine).toBe(false);
+    expect(powered.longestChain).toBe(4);
   });
 
   it('does NOT fire an Arc beam toward a dud (wired empty cell)', () => {

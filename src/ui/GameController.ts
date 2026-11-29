@@ -2,14 +2,17 @@ import { AudioEngine } from '../audio/AudioEngine';
 import { inspectBoardCell, type TileInspectResult } from '../data/tileGuide';
 import { GameEngine, type ActionFeedback } from '../engine/RunState';
 import {
+  clearSavedRun,
   loadPreferences,
   loadRecord,
+  loadSavedRun,
   savePreferences,
   saveRecord,
+  saveRun,
 } from '../engine/Storage';
 import { AmbientFx } from '../fx/AmbientFx';
 import { FxEngine } from '../fx/FxEngine';
-import type { ChassisId, GameSnapshot, RelicId, ShopUpgradeId, ToolId, WireModuleId } from '../types/game';
+import type { ChassisId, GameSnapshot, RelicId, SalvoBreakdown, ShopUpgradeId, ToolId, WireModuleId } from '../types/game';
 import { BoardView } from './BoardView';
 import { playDetonationSequence } from './DetonationPlayer';
 import { DockView } from './DockView';
@@ -31,8 +34,11 @@ export class GameController {
   private hoveredCell: { r: number; c: number } | null = null;
   private tappedInspect: TileInspectResult | null = null;
   private tappedInspectTimer = 0;
+  private chainHideTimer = 0;
+  private lastEstimate: SalvoBreakdown | null = null;
   private animSpeed: 1 | 2;
   private selectedChassis: ChassisId;
+  private checkpoint = loadSavedRun();
 
   constructor() {
     const prefs = loadPreferences();
@@ -64,11 +70,12 @@ export class GameController {
         onCellAction: (r, c, isSec) => this.handleCellAction(r, c, isSec),
         onHoverChange: (cell) => {
           this.hoveredCell = cell;
+          this.fx?.invalidatePreviews();
           const snap = this.engine.getSnapshot();
-          if (!snap.isDetonating) {
+          if (!snap.isDetonating && this.lastEstimate) {
             this.dockView.render(
               snap,
-              this.engine.getSalvoEstimate(),
+              this.lastEstimate,
               this.resolveInspectedTile(snap),
             );
           }
@@ -105,10 +112,12 @@ export class GameController {
           void this.audio.init();
           this.clearTappedInspect(true);
           this.engine.startNewRun(seed, this.selectedChassis);
+          this.saveCheckpoint();
           this.hudView.setScoreImmediate(0);
           this.renderAll(true);
           this.hudView.showToast('Tocca una casella qualsiasi per iniziare!', 'info');
         },
+        onResumeRun: () => this.resumeCheckpoint(),
         onStartTutorial: () => {
           void this.audio.init();
           this.clearTappedInspect(true);
@@ -129,6 +138,7 @@ export class GameController {
         onNextSector: () => {
           this.clearTappedInspect(true);
           this.engine.advanceToNextSector();
+          this.saveCheckpoint();
           this.hudView.setScoreImmediate(0);
           this.renderAll(true);
           const snap = this.engine.getSnapshot();
@@ -139,6 +149,7 @@ export class GameController {
         },
         onContinueEndless: () => {
           this.engine.openShop();
+          this.saveCheckpoint();
           this.modalsView.renderShop(this.engine.getSnapshot(), true);
         },
         onRestart: () => {
@@ -156,7 +167,50 @@ export class GameController {
 
     this.bindGlobalControls();
     this.modalsView.updateRecord(loadRecord());
+    this.modalsView.showResumeOption(this.checkpoint?.snapshot.sector ?? null);
     this.renderAll(true);
+  }
+
+  private saveCheckpoint(): void {
+    const checkpoint = this.engine.exportRun();
+    if (!checkpoint) return;
+    if (checkpoint.snapshot.sector !== this.checkpoint?.snapshot.sector) {
+      this.modalsView.showResumeOption(checkpoint.snapshot.sector);
+    }
+    this.checkpoint = checkpoint;
+    saveRun(checkpoint);
+  }
+
+  private resumeCheckpoint(): boolean {
+    if (!this.checkpoint) return false;
+    if (!this.engine.restoreRun(this.checkpoint)) {
+      this.discardCheckpoint();
+      return false;
+    }
+
+    void this.audio.init();
+    this.clearTappedInspect(true);
+    this.hudView.clearToast();
+    this.hoveredCell = null;
+    this.modalsView.hideStartModal();
+    const snap = this.engine.getSnapshot();
+    this.hudView.setScoreImmediate(snap.sectorScore);
+    this.renderAll(true);
+    if (snap.shopOpen) {
+      this.modalsView.renderShop(snap, true);
+    } else if (snap.victoryPending) {
+      this.modalsView.showVictory(snap);
+    } else {
+      this.boardView.focusCurrentCell();
+      this.hudView.showToast(`Partita ripresa al settore ${snap.sector}.`, 'info');
+    }
+    return true;
+  }
+
+  private discardCheckpoint(): void {
+    this.checkpoint = null;
+    clearSavedRun();
+    this.modalsView.showResumeOption(null);
   }
 
   private bindGlobalControls(): void {
@@ -191,10 +245,9 @@ export class GameController {
     });
 
     window.addEventListener('keydown', (e) => {
-      if (this.modalsView.isAnyModalOpen()) return;
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
-        return;
-      }
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || this.modalsView.isAnyModalOpen()) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('input, textarea, select, [contenteditable]')) return;
 
       const k = e.key.toLowerCase();
       if (k === 'q') this.selectTool('dig');
@@ -209,14 +262,17 @@ export class GameController {
       else if (k === 'z') this.handleUndoWire();
       else if (k === 'r') this.handleReverseWires();
       else if (e.code === 'Space') {
+        if (target?.closest('button, [role="button"], a[href]')) return;
         e.preventDefault();
-        void this.triggerDetonation();
+        if (!e.repeat) void this.triggerDetonation();
       }
     });
   }
 
   private exitTutorialToRun(): void {
+    if (this.resumeCheckpoint()) return;
     this.engine.startNewRun(undefined, this.selectedChassis);
+    this.saveCheckpoint();
     this.hudView.setScoreImmediate(0);
     this.renderAll(true);
     this.hudView.showToast('Settore 1 pronto! Tocca una casella per iniziare.', 'info');
@@ -226,6 +282,8 @@ export class GameController {
     window.clearTimeout(this.tappedInspectTimer);
     this.tappedInspect = null;
     if (resetFx) {
+      window.clearTimeout(this.chainHideTimer);
+      this.hudView.setLiveChain(false);
       this.fx.clearEffects();
     }
   }
@@ -246,8 +304,9 @@ export class GameController {
   }
 
   private handleCellAction(r: number, c: number, isSecondary: boolean): void {
-    void this.audio.init();
     const preSnap = this.engine.getSnapshot();
+    if (preSnap.isGameOver || preSnap.isDetonating || preSnap.shopOpen || preSnap.victoryPending) return;
+    void this.audio.init();
     const preCell = preSnap.board[r]?.[c];
 
     if (preCell?.barrel) {
@@ -275,12 +334,15 @@ export class GameController {
 
     if (postSnap.isGameOver) {
       this.onGameOver();
+    } else if (fb.ok) {
+      this.saveCheckpoint();
     }
   }
 
   private handleUndoWire(): void {
     void this.audio.init();
     const fb = this.engine.undoLastWire();
+    if (fb.ok) this.saveCheckpoint();
     this.processFeedback(fb);
     this.renderAll();
   }
@@ -288,6 +350,7 @@ export class GameController {
   private handleNudgeWire(idx: number): void {
     void this.audio.init();
     const fb = this.engine.nudgeWireStep(idx);
+    if (fb.ok) this.saveCheckpoint();
     this.processFeedback(fb);
     this.renderAll();
   }
@@ -295,6 +358,7 @@ export class GameController {
   private handleReverseWires(): void {
     void this.audio.init();
     const fb = this.engine.reverseWireOrder();
+    if (fb.ok) this.saveCheckpoint();
     this.processFeedback(fb);
     this.renderAll();
   }
@@ -302,6 +366,7 @@ export class GameController {
   private handleDisarmAll(): void {
     void this.audio.init();
     const fb = this.engine.disarmAllWires();
+    if (fb.ok) this.saveCheckpoint();
     this.processFeedback(fb);
     this.renderAll();
   }
@@ -319,6 +384,7 @@ export class GameController {
       res.campaignVictory,
     );
     this.modalsView.updateRecord(rec);
+    this.saveCheckpoint();
     this.renderAll();
 
     if (res.campaignVictory) {
@@ -394,29 +460,36 @@ export class GameController {
     const resolution = this.engine.beginDetonation();
     if (!resolution) return;
 
+    window.clearTimeout(this.chainHideTimer);
     this.hoveredCell = null;
     this.renderAll();
 
-    await playDetonationSequence(
-      preSnap,
-      resolution,
-      est,
-      this.animSpeed,
-      this.audio,
-      this.fx,
-      this.boardView,
-      this.hudView,
-      this.relicView,
-    );
+    try {
+      await playDetonationSequence(
+        preSnap,
+        resolution,
+        est,
+        this.animSpeed,
+        this.audio,
+        this.fx,
+        this.boardView,
+        this.hudView,
+        this.relicView,
+      );
+    } catch (error) {
+      console.warn('La riproduzione della detonazione è stata interrotta.', error);
+    }
 
     const outcome = this.engine.commitDetonation(resolution);
+    if (outcome.autoExtract && !outcome.campaignVictory) this.engine.openShop();
+    if (!outcome.gameOver) this.saveCheckpoint();
     this.renderAll();
 
     if (resolution.numberDrops.length > 0) {
       this.boardView.pulseDroppedNumbers(resolution.numberDrops);
     }
 
-    window.setTimeout(() => this.hudView.setLiveChain(false), 1100);
+    this.chainHideTimer = window.setTimeout(() => this.hudView.setLiveChain(false), 1100);
 
     if (outcome.tutorialDone) {
       this.audio.playWin();
@@ -431,7 +504,7 @@ export class GameController {
     } else if (outcome.justUnlockedExtract && !outcome.autoExtract) {
       this.audio.playWin();
       this.hudView.showToast(
-        'OBIETTIVO SUPERATO! Premi ESCI per l’Arsenale o resta per punti Overkill!',
+        'Missione completata. Estrai per tornare all’Arsenale o resta per il bonus punti.',
         'success',
       );
     } else if (resolution.salvoPoints > 0) {
@@ -460,16 +533,16 @@ export class GameController {
 
       window.setTimeout(() => {
         if (outcome.campaignVictory) {
-          this.modalsView.showVictory(this.engine.getSnapshot());
+          this.modalsView.showVictory(snap);
         } else {
-          this.engine.openShop();
-          this.modalsView.renderShop(this.engine.getSnapshot(), true);
+          this.modalsView.renderShop(snap, true);
         }
       }, 520);
     }
   }
 
   private onGameOver(): void {
+    this.discardCheckpoint();
     const snap = this.engine.getSnapshot();
     this.audio.playFail();
     const rec = saveRecord(snap.sector, snap.totalScore, snap.maxChain, false);
@@ -481,6 +554,7 @@ export class GameController {
 
   private handleDraftRelic(id: RelicId): void {
     if (!this.engine.draftRelic(id)) return;
+    this.saveCheckpoint();
     this.audio.playWire('amp');
     this.renderAll();
     this.modalsView.renderShop(this.engine.getSnapshot());
@@ -488,6 +562,7 @@ export class GameController {
 
   private handleSkipRelic(): void {
     if (!this.engine.skipRelicDraft()) return;
+    this.saveCheckpoint();
     this.audio.playWire('buy');
     this.renderAll();
     this.modalsView.renderShop(this.engine.getSnapshot());
@@ -495,6 +570,7 @@ export class GameController {
 
   private handleRerollRelics(): void {
     if (!this.engine.rerollShopRelics()) return;
+    this.saveCheckpoint();
     this.audio.playWire('arc');
     this.renderAll();
     this.modalsView.renderShop(this.engine.getSnapshot());
@@ -502,6 +578,7 @@ export class GameController {
 
   private handleBuyModuleLevel(id: WireModuleId): void {
     if (!this.engine.buyModuleLevelUp(id)) return;
+    this.saveCheckpoint();
     this.audio.playWire('amp');
     this.renderAll();
     this.modalsView.renderShop(this.engine.getSnapshot());
@@ -509,6 +586,7 @@ export class GameController {
 
   private handleBuyUpgrade(id: ShopUpgradeId): void {
     if (!this.engine.buyUpgrade(id)) return;
+    this.saveCheckpoint();
     this.audio.playWire('buy');
     this.renderAll();
     this.modalsView.renderShop(this.engine.getSnapshot());
@@ -516,6 +594,7 @@ export class GameController {
 
   private handleSelectRoute(routeId: string): void {
     if (!this.engine.selectRoute(routeId)) return;
+    this.saveCheckpoint();
     this.audio.playWire('pin');
     this.modalsView.renderShop(this.engine.getSnapshot());
   }
@@ -523,6 +602,7 @@ export class GameController {
   private renderAll(forceFxLayout = false): void {
     const snap = this.engine.getSnapshot();
     const est = this.engine.getSalvoEstimate();
+    this.lastEstimate = est;
 
     this.ambientFx.setBiome(snap.config.biome);
     const rebuilt = this.boardView.render(snap);
@@ -531,10 +611,15 @@ export class GameController {
     this.relicView.render(snap.relics);
 
     const wiredCount = snap.board.flat().filter((c) => c.wire !== null).length;
-    this.audio.setTensionLevel(wiredCount, snap.isDetonating);
+    this.audio.setTensionLevel(
+      wiredCount,
+      snap.isDetonating || snap.shopOpen || snap.victoryPending || snap.isGameOver,
+    );
 
     if (rebuilt || forceFxLayout) {
       requestAnimationFrame(() => this.fx.syncLayout());
+    } else {
+      this.fx.invalidatePreviews();
     }
   }
 }

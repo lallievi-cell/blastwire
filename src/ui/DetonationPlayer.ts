@@ -1,4 +1,5 @@
 import type { AudioEngine } from '../audio/AudioEngine';
+import { getModuleStats } from '../data/modules';
 import { cloneBoard } from '../engine/MinesweeperLogic';
 import type { FxEngine } from '../fx/FxEngine';
 import type { DetonationResolution, GameSnapshot, SalvoBreakdown } from '../types/game';
@@ -17,8 +18,6 @@ const BLAST_COLORS: Record<string, string> = {
   omega_core: '#ff3b22',
 };
 
-const sleep = (ms: number) => new Promise<void>((res) => window.setTimeout(res, ms));
-
 export async function playDetonationSequence(
   initialSnap: GameSnapshot,
   resolution: DetonationResolution,
@@ -30,7 +29,11 @@ export async function playDetonationSequence(
   hudView: HudView,
   relicView: RelicStripView,
 ): Promise<void> {
-  const speedDiv = animSpeed === 2 ? 1.9 : 1;
+  const wait = (ms: number): Promise<void> => {
+    if (document.hidden) return Promise.resolve();
+    const delay = fx.isMotionReduced() ? Math.min(45, ms / 3) : ms;
+    return new Promise((resolve) => window.setTimeout(resolve, Math.round(delay / animSpeed)));
+  };
   const visualBoard = cloneBoard(initialSnap.board);
   let liveScore = initialSnap.sectorScore;
 
@@ -50,12 +53,12 @@ export async function playDetonationSequence(
       fx.flashBoard('rgba(255, 86, 54, 0.24)');
       fx.shakeBoard(9);
       boardView.render(initialSnap, visualBoard);
-      await sleep(Math.round(210 / speedDiv));
+      await wait(210);
       continue;
     }
 
     if (ev.kind === 'omega_shield_break') {
-      await sleep(Math.round(45 / speedDiv));
+      await wait(45);
       const cell = visualBoard[ev.r][ev.c];
       cell.wire = null;
       cell.wireOrder = 0;
@@ -64,18 +67,18 @@ export async function playDetonationSequence(
       liveScore += ev.points;
       hudView.render(initialSnap, est, audio.isMuted(), animSpeed, liveScore);
       hudView.showComboCallout('SCUDO NUCLEO ROTTO · FASE 2!');
-      audio.playBlast(5, true);
+      audio.playBlast(5, true, 'core');
       fx.spawnExplosion(ev.r, ev.c, '#48d1f0', 1.85);
       fx.spawnPopup(ev.r, ev.c, `SCUDO ROTTO! +${ev.points}`, '#48d1f0', true);
       fx.flashBoard('rgba(72, 209, 240, 0.3)');
       fx.shakeBoard(12);
       boardView.render(initialSnap, visualBoard);
-      await sleep(Math.round(220 / speedDiv));
+      await wait(220);
       continue;
     }
 
     if (ev.kind === 'barrel_blast') {
-      await sleep(Math.round(35 / speedDiv));
+      await wait(35);
       const cell = visualBoard[ev.r][ev.c];
       cell.barrel = false;
       cell.revealed = true;
@@ -85,13 +88,13 @@ export async function playDetonationSequence(
       hudView.setLiveChain(true, ev.chainIndex, ev.salvoMult);
       hudView.render(initialSnap, est, audio.isMuted(), animSpeed, liveScore);
 
-      audio.playBlast(ev.chainIndex, true);
+      audio.playBlast(ev.chainIndex - 1, true, 'barrel');
       fx.spawnExplosion(ev.r, ev.c, '#ff6a26', 1.75);
       fx.spawnPopup(ev.r, ev.c, `BARILE! +${ev.finalPts}`, '#ffaa44', true);
       fx.flashBoard('rgba(255, 110, 40, 0.24)');
       fx.shakeBoard(10);
       boardView.render(initialSnap, visualBoard);
-      await sleep(Math.round(145 / speedDiv));
+      await wait(145);
       continue;
     }
 
@@ -129,6 +132,14 @@ export async function playDetonationSequence(
       continue;
     }
 
+    if (ev.kind === 'relay_hit') {
+      visualBoard[ev.r][ev.c].relay = false;
+      audio.playCrystal();
+      fx.spawnPopup(ev.r, ev.c, 'RELÈ ATTIVATO', '#6ee7e8', true);
+      boardView.render(initialSnap, visualBoard);
+      continue;
+    }
+
     if (ev.kind === 'relic_trigger') {
       audio.playRelicPop();
       relicView.triggerPop(ev.relicId, ev.label);
@@ -137,8 +148,8 @@ export async function playDetonationSequence(
 
     if (ev.kind === 'blast') {
       // Micro hit-stop before heavy / multiplied impacts!
-      if (ev.hitStop) {
-        await sleep(Math.round(42 / speedDiv));
+      if (ev.hitStop && !fx.isMotionReduced()) {
+        await wait(42);
       }
 
       const cell = visualBoard[ev.r][ev.c];
@@ -158,16 +169,10 @@ export async function playDetonationSequence(
 
       if (ev.isOmegaCore) {
         hudView.showComboCallout('NUCLEO OMEGA DISTRUTTO!');
-      } else if (ev.chainIndex === 3) {
-        hudView.showComboCallout('CATENA TRIPLA');
-      } else if (ev.chainIndex === 5) {
-        hudView.showComboCallout('SOVRACCARICO ×5');
-      } else if (ev.chainIndex >= 7) {
-        hudView.showComboCallout('DEMOLIZIONE TOTALE');
       }
 
       const blastColor = BLAST_COLORS[ev.blastType] ?? '#e4b15a';
-      audio.playBlast(ev.chainIndex - 1, ev.hitStop);
+      audio.playBlast(ev.chainIndex - 1, ev.hitStop, ev.isOmegaCore ? 'core' : 'mine');
       fx.spawnExplosion(
         ev.r,
         ev.c,
@@ -186,7 +191,14 @@ export async function playDetonationSequence(
         fx.spawnPopup(ev.r, ev.c, `ORO ×${ev.hotspotMult}! +25₡`, '#fde047', true);
       }
       if (ev.blastType === 'siphon') {
-        fx.spawnPopup(ev.r, ev.c, '+35₡ · +2M', '#4ade80', false);
+        const siphon = getModuleStats('siphon', initialSnap.moduleLevels.siphon);
+        fx.spawnPopup(
+          ev.r,
+          ev.c,
+          `+${siphon.siphonCredits ?? 35}₡ · +${siphon.siphonMoves ?? 2}M`,
+          '#4ade80',
+          false,
+        );
       }
 
       for (const rel of ev.triggeredRelics) {
@@ -202,7 +214,16 @@ export async function playDetonationSequence(
 
       boardView.render(initialSnap, visualBoard);
       const stepDelay = Math.max(85, 195 - ev.chainIndex * 10);
-      await sleep(Math.round(stepDelay / speedDiv));
+      await wait(stepDelay);
+      continue;
+    }
+
+    if (
+      ev.kind === 'salvo_summary' &&
+      (resolution.longestChain ?? 0) >= 3 &&
+      !resolution.omegaCoreDestroyed
+    ) {
+      hudView.showComboCallout(`CATENA DA ${resolution.longestChain}`);
     }
   }
 }

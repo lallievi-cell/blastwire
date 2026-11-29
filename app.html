@@ -69,22 +69,29 @@
           </div>
         </div>
 
-        <!-- Objective Bar -->
-        <div class="hud-quota" aria-label="Obiettivo punti">
-          <div class="quota-label-row">
-            <span class="quota-caption">OBIETTIVO</span>
-            <span class="quota-numbers">
+        <section id="hud-objective" class="hud-quota mission-card" aria-labelledby="hud-objective-title">
+          <svg class="mission-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+            <circle cx="12" cy="12" r="7.5" />
+            <path d="M12 2v5m0 10v5M2 12h5m10 0h5" />
+            <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none" />
+          </svg>
+          <div class="mission-copy">
+            <h2 id="hud-objective-title" class="mission-title">Obiettivo del settore</h2>
+            <p id="hud-objective-description" class="mission-description"></p>
+          </div>
+          <div class="mission-meter">
+            <span id="hud-objective-status" class="mission-status" role="status"></span>
+            <div class="quota-track" aria-hidden="true">
+              <div id="hud-progress-bar" class="quota-fill"></div>
+              <div id="hud-est-bar" class="quota-est"></div>
+            </div>
+            <div class="mission-score" aria-label="Punti del settore">
               <span id="hud-score" class="score-now">0</span>
-              <span class="score-sep">/</span>
-              <span id="hud-target" class="score-target">300</span>
-              <span class="score-sep">PT</span>
-            </span>
+              <span id="hud-score-goal"><span class="score-sep">/</span><span id="hud-target" class="score-target">420</span></span>
+              <span class="score-sep">pt</span>
+            </div>
           </div>
-          <div class="quota-track">
-            <div id="hud-progress-bar" class="quota-fill"></div>
-            <div id="hud-est-bar" class="quota-est"></div>
-          </div>
-        </div>
+        </section>
       </header>
 
       <!-- GUIDED TUTORIAL BANNER -->
@@ -150,15 +157,16 @@
             <span class="board-corner tr" aria-hidden="true"></span>
             <span class="board-corner bl" aria-hidden="true"></span>
             <span class="board-corner br" aria-hidden="true"></span>
-            <div id="combo-callout" class="combo-callout">CATENA TRIPLA!</div>
-            <div id="board-flash" class="board-flash"></div>
+            <div id="combo-callout" class="combo-callout" aria-hidden="true">CATENA TRIPLA!</div>
+            <div id="board-flash" class="board-flash" aria-hidden="true"></div>
+            <p id="board-controls-hint" class="board-controls-hint">Frecce per muoverti · Invio per usare l’attrezzo · Maiusc+Invio per l’azione secondaria.</p>
             <div id="grid-container" class="grid-container" role="grid" aria-label="Campo minato"></div>
-            <canvas id="fx-canvas" class="fx-canvas"></canvas>
+            <canvas id="fx-canvas" class="fx-canvas" aria-hidden="true"></canvas>
           </div>
 
           <!-- Toast alert bar (briefly pops up on errors/events, otherwise quiet) -->
           <div id="toast-bar" class="toast-strip hidden">
-            <span id="toast-msg" class="toast-text"></span>
+            <span id="toast-msg" class="toast-text" role="status"></span>
           </div>
         </section>
 
@@ -167,11 +175,11 @@
           <!-- PUSH YOUR LUCK: EXTRACT BANNER (appears once Objective is cleared!) -->
           <div id="extract-bar" class="extract-bar hidden">
             <div class="extract-info">
-              <strong>OBIETTIVO SUPERATO!</strong>
+              <strong>MISSIONE COMPLETATA</strong>
               <span>Resta per punti extra o incassa ora</span>
             </div>
             <button id="btn-extract-now" type="button" class="btn-extract">
-              ESCI →
+              ESTRAI →
             </button>
           </div>
 
@@ -194,14 +202,15 @@
 
           <!-- DETONATE + FORMULA + SEQUENCE + RADAR PANEL -->
           <div class="dock-card detonate-card">
-            <!-- Formula Bar (slides open as soon as >=1 bomb is placed!) -->
             <div id="formula-bar" class="formula-bar hidden">
-              <div id="formula-terms" class="formula-terms"></div>
-              <span id="formula-total" class="formula-total">~0 PT</span>
+              <div class="salvo-preview-heading">
+                <span class="salvo-preview-label">Stima della salva</span>
+                <span id="formula-total" class="formula-total">~0 pt</span>
+              </div>
+              <div id="formula-terms" class="formula-terms">Se tutte le cariche sono su mine.</div>
+              <div id="salvo-mission-estimate" class="salvo-mission-estimate hidden"></div>
+              <div id="sequence-strip" class="sequence-strip hidden" aria-label="Ordine e stima per carica"></div>
             </div>
-
-            <!-- Interactive Tap-to-Reorder Sequence Strip (#1 -> #N) -->
-            <div id="sequence-strip" class="sequence-strip hidden" title="Tocca una bomba per anticiparla nell’ordine di scoppio"></div>
 
             <div class="detonate-row">
               <button id="btn-detonate" type="button" disabled class="detonate-btn disarmed">
@@ -212,7 +221,7 @@
                 <span id="btn-detonate-badge" class="detonate-badge hidden">0</span>
               </button>
 
-              <button id="btn-sonar-dock" type="button" class="sonar-quick-btn" title="Radar 3×3: indica 1 mina sicura">
+              <button id="btn-sonar-dock" type="button" class="sonar-quick-btn" title="Radar: rivela una mina nella zona 3×3">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
                   <circle cx="12" cy="12" r="2.4" fill="currentColor" />
                   <path d="M16.2 7.8a6 6 0 010 8.4M7.8 16.2a6 6 0 010-8.4M19 5a10 10 0 010 14M5 19A10 10 0 015 5" />
@@ -273,6 +282,7 @@
         </div>
 
         <div class="start-body">
+          <button id="btn-resume-run" type="button" class="btn-fire hidden">RIPRENDI PARTITA →</button>
           <div class="section-label">SCEGLI IL TUO SPECIALISTA</div>
           <div id="start-chassis-grid" class="specialist-grid"></div>
 
@@ -308,17 +318,23 @@
         </div>
 
         <div class="manual-block">
-          <h4>1. Le mine sono la tua arma</h4>
+          <h4>Scava e cabla</h4>
           <p>
             Scava le caselle sicure per leggere i numeri, proprio come a Campo Minato. Quando capisci dov’è una mina, <strong>piazzaci sopra una bomba</strong> invece di evitarla!
           </p>
           <p>
-            <strong>Attenzione all’ordine (#1, #2, #3):</strong> ogni scoppio aumenta il moltiplicatore della catena. Piazza prima <strong>Boost ×2</strong> e <strong>Fulmini</strong>, e lascia per ultime le mine sulle caselle d’oro!
+            L’ordine di scoppio cambia la catena. La stima per carica presuppone che tu abbia individuato le mine. Tocca una carica nella sequenza per spostarla.
           </p>
         </div>
 
         <div class="manual-block">
-          <h4>2. I tuoi esplosivi</h4>
+          <h4>Leggi la missione</h4>
+          <p>Controlla l’obiettivo sopra il tabellone. Raggiungi i <strong>relè</strong> e le <strong>piastre contrassegnate</strong> con un raggio o un’onda. Nelle missioni di deposito, innesca entrambi i barili contrassegnati nella stessa catena.</p>
+          <p>Il <strong>Bastione</strong> corazza le caselle segnalate ogni quattro scavi o scansioni. Per cablare il <strong>Nucleo Omega</strong>, attiva prima entrambi i relè.</p>
+        </div>
+
+        <div class="manual-block">
+          <h4>Scegli la carica</h4>
           <p>• <strong>C4:</strong> bomba classica, più numeri scoperti ha attorno e più punti fa.</p>
           <p>• <strong>Fulmine:</strong> si collega alle altre bombe sulla stessa riga/colonna e fa saltare le mine nascoste in mezzo.</p>
           <p>• <strong>Croce:</strong> esplode per 2 caselle nelle 4 direzioni, spacca le piastre blindate e innesca mine nascoste.</p>
@@ -328,11 +344,11 @@
         </div>
 
         <div class="manual-block">
-          <h4>3. Trucchi veloci</h4>
+          <h4>Comandi</h4>
           <p>
             <strong>Tocca un numero risolto:</strong> apre tutte le caselle sicure attorno in un colpo.<br />
             <strong>Tieni premuto (o tasto destro):</strong> piazza o rimuove rapidamente l’ultima bomba scelta.<br />
-            <strong>Tastiera PC:</strong> <code>Q</code> Scava · <code>F</code> Bandiera · <code>1–6</code> Bombe · <code>7</code> Radar · <code>Z</code> Annulla · <code>R</code> Inverti · <code>Spazio</code> Detona.
+            <strong>Tastiera</strong> · Nel tabellone, usa le frecce per muoverti, <code>Invio</code> per usare l’attrezzo e <code>Maiusc+Invio</code> per l’azione secondaria. <code>Q</code> Scava · <code>F</code> Bandiera · <code>1–6</code> Bombe · <code>7</code> Radar · <code>Z</code> Annulla · <code>R</code> Inverti · <code>Spazio</code> Detona.
           </p>
         </div>
 
@@ -487,7 +503,7 @@
           <section id="armory-pane-percorso" class="armory-pane hidden">
             <div id="shop-routes-section">
               <div class="shop-section-head">
-                <span class="shop-section-title emerald">Scegli la Mappa del Prossimo Settore</span>
+              <span class="shop-section-title emerald">Scegli la prossima missione</span>
               </div>
               <div id="shop-routes-grid" class="shop-routes-grid"></div>
             </div>

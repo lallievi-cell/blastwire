@@ -1,0 +1,189 @@
+.mission-card {
+  --mission-color: var(--accent-gold);
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) minmax(70px, auto);
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid color-mix(in srgb, var(--mission-color) 30%, var(--line-subtle));
+  border-left: 2px solid var(--mission-color);
+  border-radius: var(--r-md);
+  background: linear-gradient(
+    110deg,
+    color-mix(in srgb, var(--mission-color) 12%, #10141d),
+    #0b0e16 85%
+  );
+}
+
+.mission-card[data-kind='relay'] { --mission-color: var(--accent-cyan); }
+.mission-card[data-kind='plate'] { --mission-color: var(--accent-ice); }
+.mission-card[data-kind='barrel'] { --mission-color: #ffac72; }
+.mission-card[data-kind='omega'] { --mission-color: #ff947d; }
+.mission-card.complete { --mission-color: var(--accent-emerald); }
+
+.mission-icon {
+  display: block;
+  width: 24px;
+  height: 24px;
+  color: var(--mission-color);
+}
+
+.mission-title {
+  margin: 0;
+  color: var(--ink-primary);
+  font: 750 14px/1.1 var(--font-display);
+}
+
+.mission-description {
+  margin: 3px 0 0;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.mission-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: right;
+}
+
+.mission-status {
+  color: var(--mission-color);
+  font: 700 11px/1.1 var(--font-mono);
+  white-space: nowrap;
+}
+
+.mission-status:empty { display: none; }
+
+.mission-meter .quota-track { height: 5px; }
+
+.mission-meter .quota-fill {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--mission-color) 60%, #151924), var(--mission-color));
+  box-shadow: none;
+}
+
+.mission-score {
+  color: var(--ink-secondary);
+  font: 700 10px/1.2 var(--font-mono);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.mission-card[data-kind='quota'] .mission-score {
+  order: -1;
+  font-size: 12px;
+}
+
+.mission-score .score-now { display: inline-block; }
+.mission-score .score-sep { color: var(--ink-secondary); }
+
+.formula-bar {
+  display: block;
+  background: linear-gradient(130deg, #181711, #090e17 70%);
+}
+
+.salvo-preview-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.salvo-preview-label {
+  color: var(--ink-primary);
+  font: 750 12px/1.2 var(--font-display);
+}
+
+.formula-bar .formula-terms {
+  display: block;
+  margin-top: 3px;
+  color: var(--ink-secondary);
+  font: 600 11px/1.2 var(--font-sans);
+}
+
+.salvo-mission-estimate {
+  margin-top: 5px;
+  color: var(--accent-ice);
+  font: 650 11px/1.2 var(--font-sans);
+}
+
+.formula-bar .sequence-strip {
+  margin-top: 5px;
+  padding: 1px 1px 4px;
+}
+
+.formula-bar .seq-chip {
+  min-height: 25px;
+}
+
+.formula-bar button.seq-chip:focus-visible {
+  outline: 1px solid var(--accent-ice);
+  outline-offset: -2px;
+}
+
+.seq-points {
+  margin-left: 3px;
+  color: var(--ink-secondary);
+  font: 700 10px/1.2 var(--font-mono);
+}
+
+.route-mission {
+  margin: 4px 0 7px;
+  padding: 5px 7px;
+  border-left: 2px solid var(--rt-color);
+  border-radius: 0 5px 5px 0;
+  background: color-mix(in srgb, var(--rt-color) 10%, transparent);
+}
+
+.route-mission-title {
+  display: block;
+  color: var(--ink-primary);
+  font: 750 13px/1.15 var(--font-display);
+}
+
+.route-mission-description {
+  margin: 2px 0 0;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+#btn-resume-run {
+  width: 100%;
+  margin-bottom: 13px;
+}
+
+.start-body:has(#btn-resume-run:not(.hidden)) #btn-start-game {
+  border-color: color-mix(in srgb, var(--accent-brass) 50%, transparent);
+  background: #181611;
+  box-shadow: none;
+  color: var(--accent-gold);
+}
+
+@media (min-width: 920px) {
+  .hud-header { justify-content: space-between; }
+
+  .mission-card {
+    flex: 1 1 260px;
+    max-width: 495px;
+  }
+}
+
+@media (max-width: 560px) {
+  .mission-card {
+    grid-template-columns: 19px minmax(0, 1fr) minmax(62px, auto);
+    gap: 6px;
+    padding: 6px 7px;
+  }
+
+  .mission-icon { width: 19px; height: 19px; }
+  .mission-title { font-size: 13px; }
+  .mission-description { font-size: 11px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mission-meter .quota-fill,
+  .mission-meter .quota-est { transition: none; }
+}

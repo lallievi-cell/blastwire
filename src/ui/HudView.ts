@@ -14,7 +14,12 @@ export class HudView {
   private avatarEl = document.getElementById('hud-avatar') as HTMLImageElement;
   private sectorBadge = document.getElementById('hud-sector-badge')!;
   private biomeSub = document.getElementById('hud-biome-sub')!;
+  private objectiveCard = document.getElementById('hud-objective')!;
+  private objectiveTitle = document.getElementById('hud-objective-title')!;
+  private objectiveDescription = document.getElementById('hud-objective-description')!;
+  private objectiveStatus = document.getElementById('hud-objective-status')!;
   private scoreEl = document.getElementById('hud-score')!;
+  private scoreGoal = document.getElementById('hud-score-goal')!;
   private targetEl = document.getElementById('hud-target')!;
   private progressBar = document.getElementById('hud-progress-bar')!;
   private estBar = document.getElementById('hud-est-bar')!;
@@ -50,6 +55,7 @@ export class HudView {
   private scoreTween: gsap.core.Tween | null = null;
   private calloutTimer = 0;
   private toastTimer = 0;
+  private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   constructor(onOpenTileGuide?: (focusId?: TileGuideId) => void) {
     this.onOpenTileGuide = onOpenTileGuide;
@@ -63,6 +69,10 @@ export class HudView {
 
   animateScoreTo(score: number): void {
     if (score === this.displayedScore) return;
+    if (this.reducedMotion.matches) {
+      this.setScoreImmediate(score);
+      return;
+    }
     this.scoreTween?.kill();
     const proxy = { val: this.displayedScore };
     this.scoreTween = gsap.to(proxy, {
@@ -114,28 +124,7 @@ export class HudView {
       ? 'Campo Prova · 4 passi'
       : `${snap.config.title} · ${snap.config.biomeLabel}`;
 
-    const effectiveScore = liveScoreOverride ?? snap.sectorScore;
-    if (effectiveScore === 0) {
-      this.setScoreImmediate(0);
-    } else {
-      this.animateScoreTo(effectiveScore);
-    }
-    this.targetEl.textContent = String(snap.sectorTarget);
-    const rawPct = Math.min(100, Math.round((effectiveScore / snap.sectorTarget) * 100));
-    const displayPct = snap.omegaCoreAlive ? Math.min(95, rawPct) : rawPct;
-    this.progressBar.style.width = `${displayPct}%`;
-
-    if (est.totalPoints > 0 && !snap.isDetonating) {
-      const estPct = Math.min(
-        100 - displayPct,
-        Math.round((est.totalPoints / snap.sectorTarget) * 100),
-      );
-      this.estBar.style.left = `${displayPct}%`;
-      this.estBar.style.width = `${estPct}%`;
-      this.estBar.classList.toggle('clears', est.willClearQuota && !snap.omegaCoreAlive);
-    } else {
-      this.estBar.style.width = '0%';
-    }
+    this.renderObjective(snap, est, liveScoreOverride ?? snap.sectorScore);
 
     this.shieldsEl.textContent = `${snap.shields}/${snap.maxShields}`;
     this.shieldBox.classList.toggle('critical', snap.shields <= 1);
@@ -154,17 +143,12 @@ export class HudView {
     this.wiredPill.classList.toggle('hidden', wiredCount === 0);
     this.wiredCountEl.textContent = String(wiredCount);
 
-    // Boss live countdown/status pill (only for Bastion / Omega)
+    // The Bastion countdown remains visible while planning.
     this.anomalyPill.classList.remove('boss-alert', 'anomaly-info', 'hidden');
     if (!snap.tutorialMode && snap.config.anomaly === 'bastion' && snap.config.bastionInterval) {
       const left = snap.config.bastionInterval - snap.movesSinceBastion;
       this.anomalyPill.classList.add('boss-alert');
-      this.anomalyPill.textContent = `⌖ Blinda tra ${left}`;
-    } else if (!snap.tutorialMode && snap.config.anomaly === 'omega') {
-      this.anomalyPill.classList.add('boss-alert');
-      this.anomalyPill.textContent = snap.omegaCoreAlive
-        ? '☢ Nucleo attivo'
-        : '✓ Nucleo distrutto';
+      this.anomalyPill.textContent = `⌖ Corazza tra ${left}`;
     } else {
       this.anomalyPill.classList.add('hidden');
     }
@@ -213,26 +197,60 @@ export class HudView {
     }
   }
 
+  private renderObjective(snap: GameSnapshot, est: SalvoBreakdown, score: number): void {
+    const objective = snap.objective;
+    const isQuota = objective.kind === 'quota';
+    const progress = Math.min(objective.required, isQuota ? score : objective.progress);
+    const percent = Math.round((progress / Math.max(1, objective.required)) * 100);
+    const status = objective.complete
+      ? 'Completata'
+      : isQuota
+        ? ''
+        : `${progress} / ${objective.required}`;
+
+    this.objectiveCard.dataset.kind = objective.kind;
+    this.objectiveCard.classList.toggle('complete', objective.complete);
+    this.objectiveTitle.textContent = objective.title;
+    this.objectiveDescription.textContent = objective.description;
+    if (this.objectiveStatus.textContent !== status) this.objectiveStatus.textContent = status;
+
+    if (score === 0) this.setScoreImmediate(0);
+    else this.animateScoreTo(score);
+    this.scoreGoal.classList.toggle('hidden', !isQuota);
+    this.targetEl.textContent = String(snap.sectorTarget);
+    this.progressBar.style.width = `${percent}%`;
+
+    const estimate = isQuota && !snap.isDetonating
+      ? Math.min(100 - percent, Math.round((est.totalPoints / Math.max(1, objective.required)) * 100))
+      : 0;
+    this.estBar.style.left = `${percent}%`;
+    this.estBar.style.width = `${estimate}%`;
+  }
+
   setLiveChain(visible: boolean, chainCount = 0, mult = 1): void {
     this.chainPill.classList.toggle('hidden', !visible);
     if (visible) {
-      this.chainText.textContent = `CATENA ${chainCount} · ×${mult.toFixed(2)}`;
-      gsap.fromTo(
-        this.chainPill,
-        { scale: 1.18 },
-        { scale: 1, duration: 0.2, ease: 'back.out(2)' },
-      );
+      this.chainText.textContent = `ESPLOSIONI ${chainCount} · ×${mult.toFixed(2)}`;
+      if (!this.reducedMotion.matches) {
+        gsap.fromTo(
+          this.chainPill,
+          { scale: 1.18 },
+          { scale: 1, duration: 0.2, ease: 'back.out(2)' },
+        );
+      }
     }
   }
 
   showComboCallout(text: string): void {
     this.comboCallout.textContent = text;
     this.comboCallout.classList.add('show');
-    gsap.fromTo(
-      this.comboCallout,
-      { scale: 0.72 },
-      { scale: 1, duration: 0.28, ease: 'back.out(2.2)' },
-    );
+    if (!this.reducedMotion.matches) {
+      gsap.fromTo(
+        this.comboCallout,
+        { scale: 0.72 },
+        { scale: 1, duration: 0.28, ease: 'back.out(2.2)' },
+      );
+    }
     window.clearTimeout(this.calloutTimer);
     this.calloutTimer = window.setTimeout(() => {
       this.comboCallout.classList.remove('show');
@@ -246,11 +264,13 @@ export class HudView {
     this.toastEl.textContent = msg;
     this.toastEl.className = `toast-text ${tone}`;
     this.toastBar.classList.remove('hidden');
-    gsap.fromTo(
-      this.toastBar,
-      { opacity: 0, y: 4 },
-      { opacity: 1, y: 0, duration: 0.18, ease: 'power2.out' },
-    );
+    if (!this.reducedMotion.matches) {
+      gsap.fromTo(
+        this.toastBar,
+        { opacity: 0, y: 4 },
+        { opacity: 1, y: 0, duration: 0.18, ease: 'power2.out' },
+      );
+    }
     window.clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => {
       this.toastBar.classList.add('hidden');
