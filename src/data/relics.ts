@@ -44,7 +44,7 @@ export const RELIC_CATALOG: RelicDefinition[] = [
     category: 'utility',
     tag: '+1 SCUDO',
     accent: 'emerald',
-    desc: 'Ogni catena da almeno 3 mine ripara +1 Scudo e ti fa guadagnare +25 monete.',
+    desc: 'Una reazione con almeno 2 passaggi ripara +1 Scudo e ti fa guadagnare +25 monete.',
   },
   {
     id: 'surgical',
@@ -53,7 +53,7 @@ export const RELIC_CATALOG: RelicDefinition[] = [
     category: 'utility',
     tag: '+C4 / +0.3×',
     accent: 'cyan',
-    desc: 'Quando apri 5 o più caselle in un colpo ottieni +1 C4 e +0.3× alla prossima detonazione.',
+    desc: 'Aprire 5 o più caselle in un colpo dà +1 C4 e +0.3× alla prossima detonazione, fino a +0.6×.',
   },
   {
     id: 'gold_mine',
@@ -71,7 +71,7 @@ export const RELIC_CATALOG: RelicDefinition[] = [
     category: 'mult',
     tag: 'BOOST 5×5',
     accent: 'gold',
-    desc: 'Il Boost ×2 copre un’area gigante 5×5 e più Boost sovrapposti si moltiplicano tra loro!',
+    desc: 'Il Boost copre un’area 5×5. I bonus sovrapposti si sommano fino a ×3.5.',
   },
   {
     id: 'cross_reach',
@@ -96,9 +96,9 @@ export const RELIC_CATALOG: RelicDefinition[] = [
     name: 'Polveriera',
     rarity: 'Epico',
     category: 'mult',
-    tag: '+0.35×/BOMBA',
+    tag: '+0.20×/IMPATTO',
     accent: 'ember',
-    desc: 'Più bombe piazzi insieme, più alta parte la combo (+0.35× per ogni bomba armata).',
+    desc: 'Ogni passaggio di una reazione vale +0.75× invece di +0.55×.',
   },
   {
     id: 'fast_drill',
@@ -161,7 +161,7 @@ export const RELIC_CATALOG: RelicDefinition[] = [
     category: 'mult',
     tag: '4ª+ ×1.5',
     accent: 'ember',
-    desc: 'Dalla 4ª esplosione in poi nella stessa catena, ogni bomba vale ×1.5 punti extra!',
+    desc: 'Le mine raggiunte dopo almeno 3 passaggi della stessa reazione valgono ×1.5.',
   },
 ];
 

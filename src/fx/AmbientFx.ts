@@ -1,4 +1,5 @@
 import type { BiomeId } from '../types/game';
+import { watchReducedMotion } from './motion';
 
 interface AmbientMote {
   x: number;
@@ -25,21 +26,24 @@ const BIOME_PALETTES: Record<BiomeId, string[]> = {
  * and subtle volumetric dust reactive to the current sector biome.
  */
 export class AmbientFx {
-  private canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
+  private readonly ctx: CanvasRenderingContext2D | null;
+  private readonly motion = watchReducedMotion();
+  private readonly listeners = new AbortController();
   private width = 1;
   private height = 1;
   private biome: BiomeId = 'industrial';
   private motes: AmbientMote[] = [];
   private rafId = 0;
+  private lastFrame = 0;
 
-  constructor(canvas: HTMLCanvasElement) {
-    this.canvas = canvas;
-    this.ctx = canvas.getContext('2d')!;
+  constructor(private readonly canvas: HTMLCanvasElement) {
+    this.ctx = canvas.getContext('2d');
     this.resize();
-    this.seedMotes();
-    window.addEventListener('resize', () => this.resize());
-    this.rafId = requestAnimationFrame((ts) => this.loop(ts));
+    const { signal } = this.listeners;
+    window.addEventListener('resize', this.resize, { signal });
+    this.motion.addEventListener('change', this.updatePlayback, { signal });
+    document.addEventListener('visibilitychange', this.updatePlayback, { signal });
+    this.updatePlayback();
   }
 
   setBiome(biome: BiomeId): void {
@@ -51,14 +55,23 @@ export class AmbientFx {
     }
   }
 
-  private resize(): void {
+  private resize = (): void => {
+    if (!this.ctx) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     this.width = window.innerWidth;
     this.height = window.innerHeight;
     this.canvas.width = Math.floor(this.width * dpr);
     this.canvas.height = Math.floor(this.height * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  }
+    this.seedMotes();
+  };
+
+  private updatePlayback = (): void => {
+    this.stop();
+    if (this.ctx && !document.hidden && !this.motion.matches) {
+      this.rafId = requestAnimationFrame(this.loop);
+    }
+  };
 
   private seedMotes(): void {
     const count = window.innerWidth < 700 ? 22 : 38;
@@ -78,14 +91,17 @@ export class AmbientFx {
     }
   }
 
-  private loop(ts: number): void {
+  private loop = (ts: number): void => {
     const ctx = this.ctx;
+    if (!ctx) return;
     ctx.clearRect(0, 0, this.width, this.height);
     const t = ts * 0.0012;
+    const frames = this.lastFrame ? Math.min(3, (ts - this.lastFrame) / (1000 / 60)) : 1;
+    this.lastFrame = ts;
 
     for (const m of this.motes) {
-      m.x += m.vx + Math.sin(t + m.phase) * 0.18;
-      m.y += m.vy;
+      m.x += (m.vx + Math.sin(t + m.phase) * 0.18) * frames;
+      m.y += m.vy * frames;
 
       if (m.y < -12) {
         m.y = this.height + 12;
@@ -106,10 +122,18 @@ export class AmbientFx {
       ctx.restore();
     }
 
-    this.rafId = requestAnimationFrame((next) => this.loop(next));
+    this.rafId = requestAnimationFrame(this.loop);
+  };
+
+  private stop(): void {
+    cancelAnimationFrame(this.rafId);
+    this.rafId = 0;
+    this.lastFrame = 0;
+    this.ctx?.clearRect(0, 0, this.width, this.height);
   }
 
   destroy(): void {
-    cancelAnimationFrame(this.rafId);
+    this.listeners.abort();
+    this.stop();
   }
 }

@@ -2,8 +2,9 @@ import gsap from 'gsap';
 import { getModuleStats, MODULES } from '../data/modules';
 import type { TileInspectResult } from '../data/tileGuide';
 import { getWiredCells } from '../engine/MinesweeperLogic';
+import { watchReducedMotion } from '../fx/motion';
 import { TUTORIAL_STEPS } from '../tutorial/scenarios';
-import type { GameSnapshot, SalvoBreakdown, ToolId, WireModuleId } from '../types/game';
+import type { GameSnapshot, SalvoBreakdown, SalvoStepEstimate, ToolId, WireModuleId } from '../types/game';
 import { MODULE_ICONS } from './icons';
 
 const DOCK_TOOLS: ToolId[] = ['dig', 'pin', 'c4', 'arc', 'cross', 'amp', 'prism', 'siphon'];
@@ -21,6 +22,7 @@ export class DockView {
   private formulaBar = document.getElementById('formula-bar')!;
   private formulaTerms = document.getElementById('formula-terms')!;
   private formulaTotal = document.getElementById('formula-total')!;
+  private missionEstimate = document.getElementById('salvo-mission-estimate')!;
   private sequenceStrip = document.getElementById('sequence-strip')!;
 
   private detonateBtn = document.getElementById('btn-detonate') as HTMLButtonElement;
@@ -38,8 +40,10 @@ export class DockView {
   private toolButtons = new Map<ToolId, HTMLButtonElement>();
   private onNudgeWire: (index: number) => void;
   private lastExplainerKey = '';
+  private lastSequenceKey = '';
   private wasArmed = false;
   private wasExtractable = false;
+  private readonly reducedMotion = watchReducedMotion();
 
   constructor(
     onSelectTool: (tool: ToolId) => void,
@@ -97,7 +101,7 @@ export class DockView {
     // 0. Push Your Luck Extract Banner
     const showExtract = snap.canExtract && !snap.isDetonating && !snap.tutorialMode;
     this.extractBar.classList.toggle('hidden', !showExtract);
-    if (showExtract && !this.wasExtractable) {
+    if (showExtract && !this.wasExtractable && !this.reducedMotion.matches) {
       gsap.fromTo(
         this.extractBar,
         { opacity: 0, y: -6, scale: 0.96 },
@@ -136,32 +140,32 @@ export class DockView {
         this.explainerDesc.textContent = activeDef.isWire
           ? this.formatLeveledSummary(snap.activeTool as WireModuleId, activeLv, activeDef.summary)
           : activeDef.summary;
-        gsap.fromTo(
-          this.explainer,
-          { opacity: 0.72, y: 2 },
-          { opacity: 1, y: 0, duration: 0.14, ease: 'power2.out' },
-        );
+        if (!this.reducedMotion.matches) {
+          gsap.fromTo(
+            this.explainer,
+            { opacity: 0.72, y: 2 },
+            { opacity: 1, y: 0, duration: 0.14, ease: 'power2.out' },
+          );
+        }
       }
     }
 
-    // 2. Smart Formula Bar & Interactive Sequence Reorder Strip
-    const isArmed = wiredCount > 0;
+    // The preview estimates the wired charges. Hidden chain reactions resolve on detonation.
+    const isArmed = wiredCount > 0 && !snap.isDetonating;
     this.formulaBar.classList.toggle('hidden', !isArmed);
     this.wireUtilsRow.classList.toggle('hidden', !isArmed || snap.tutorialMode);
 
     if (isArmed) {
-      const clears = est.willClearQuota && !snap.omegaCoreAlive;
-      this.formulaBar.classList.toggle('clears', clears);
-      this.formulaTerms.innerHTML = `
-        <span class="f-chip base">${est.totalBase}</span>
-        <span class="f-op">×</span>
-        <span class="f-chip local">×${est.avgLocalMult.toFixed(1)}</span>
-        <span class="f-op">×</span>
-        <span class="f-chip mult">×${est.endMult.toFixed(2)}</span>
-      `;
-      this.formulaTotal.textContent = `~${est.totalPoints}${est.hasPotentialChain ? '+' : ''} PT${clears ? ' ✓' : ''}`;
+      this.formulaTotal.textContent = `≈ ${est.totalPoints} pt`;
+      this.formulaTerms.textContent = est.hasPotentialChain
+        ? 'Se le cariche sono su mine. Le catene nascoste possono cambiare il risultato.'
+        : 'Stima se tutte le cariche sono su mine.';
+      const mission = this.describeMissionEstimate(snap, est);
+      this.missionEstimate.textContent = mission;
+      this.missionEstimate.classList.toggle('hidden', !mission);
+      this.renderSequence(est.steps, !snap.tutorialMode && est.steps.length > 1);
 
-      if (!this.wasArmed) {
+      if (!this.wasArmed && !this.reducedMotion.matches) {
         gsap.fromTo(
           this.formulaBar,
           { opacity: 0, y: -4 },
@@ -170,34 +174,6 @@ export class DockView {
       }
     }
     this.wasArmed = isArmed;
-
-    // Interactive Tap-to-Reorder Sequence Strip (#1 -> #N) when >= 2 bombs armed
-    const showSeq = wiredCount >= 2 && !snap.isDetonating && !snap.tutorialMode;
-    this.sequenceStrip.classList.toggle('hidden', !showSeq);
-    if (showSeq) {
-      this.sequenceStrip.innerHTML = '';
-      wiredList.forEach((cell, idx) => {
-        const mod = MODULES[cell.wire!];
-        const chip = document.createElement('button');
-        chip.type = 'button';
-        chip.className = 'seq-chip';
-        chip.dataset.accent = mod.accent;
-        chip.title =
-          idx === 0
-            ? 'Tocca per spostare in fondo'
-            : `Tocca per anticipare al posto #${idx}`;
-        chip.innerHTML = `<span class="seq-num">${idx + 1}</span><span>${mod.shortName}</span>`;
-        chip.addEventListener('click', () => this.onNudgeWire(idx));
-        this.sequenceStrip.appendChild(chip);
-
-        if (idx < wiredList.length - 1) {
-          const arrow = document.createElement('span');
-          arrow.className = 'seq-arrow';
-          arrow.textContent = '→';
-          this.sequenceStrip.appendChild(arrow);
-        }
-      });
-    }
 
     // 3. Detonate Trigger
     const canDetonate =
@@ -218,7 +194,9 @@ export class DockView {
     }
 
     // 4. Radar quick button
-    this.sonarBtn.classList.toggle('active', snap.activeTool === 'sonar');
+    const radarActive = snap.activeTool === 'sonar';
+    this.sonarBtn.classList.toggle('active', radarActive);
+    this.sonarBtn.setAttribute('aria-pressed', String(radarActive));
     this.sonarBtn.disabled = snap.charges.sonar <= 0 || snap.isDetonating;
     this.sonarCharge.textContent = `×${snap.charges.sonar}`;
 
@@ -233,6 +211,7 @@ export class DockView {
       const def = MODULES[id];
       const isActive = snap.activeTool === id;
       btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-pressed', String(isActive));
       btn.classList.toggle(
         'btn-tut-target',
         Boolean(tutSpec?.requiredTool === id && !isActive),
@@ -253,6 +232,83 @@ export class DockView {
     }
   }
 
+  private describeMissionEstimate(snap: GameSnapshot, est: SalvoBreakdown): string {
+    const impacts = est.missionImpacts;
+    if (!impacts || snap.objective.complete) return '';
+
+    switch (snap.objective.kind) {
+      case 'quota':
+        return '';
+      case 'chain':
+        return `Esplosioni nella stessa catena · ${est.longestChain ?? 0}`;
+      case 'relay':
+      case 'omega':
+        if (snap.objective.kind === 'omega' && impacts.omegaCoreDestroyed) {
+          return 'Il Nucleo verrebbe distrutto.';
+        }
+        return impacts.relayHits.length > 0
+          ? `Relè raggiunti dalla salva · ${impacts.relayHits.length}`
+          : 'Nessun relè raggiunto dalla salva.';
+      case 'plate': {
+        const plates = impacts.armorBreaks.filter(({ r, c }) => snap.board[r][c].missionTarget);
+        if (snap.config.bastionPhases) {
+          if (plates.length === 2) return 'Questa catena aprirebbe entrambe le paratie.';
+          const plate = plates[0] && snap.board[plates[0].r][plates[0].c].bastionPlate;
+          if (plate === 'outer') return 'Esterna raggiunta · interna esposta dalla prossima salva.';
+          if (plate === 'inner') return 'Paratia interna raggiunta.';
+          if (impacts.bastionGuarded) return 'Paratia interna protetta. Apri prima l’esterna.';
+        }
+        return plates.length > 0
+          ? `Piastre bersaglio raggiunte · ${plates.length}`
+          : 'Nessuna piastra bersaglio raggiunta.';
+      }
+      case 'barrel': {
+        const chains = new Map<number, number>();
+        for (const { r, c, chainId } of impacts.barrelChains) {
+          if (chainId === undefined || !snap.board[r][c].missionTarget) continue;
+          chains.set(chainId, (chains.get(chainId) ?? 0) + 1);
+        }
+        return `Barili bersaglio nella stessa catena · ${Math.max(0, ...chains.values())}`;
+      }
+    }
+  }
+
+  private renderSequence(steps: SalvoStepEstimate[], canReorder: boolean): void {
+    this.sequenceStrip.classList.toggle('hidden', steps.length === 0);
+    const key = JSON.stringify([canReorder, steps]);
+    if (key === this.lastSequenceKey) return;
+    this.lastSequenceKey = key;
+
+    const focusedChip = this.sequenceStrip.contains(document.activeElement)
+      ? (document.activeElement as HTMLElement).dataset.cell
+      : undefined;
+    let nextFocus: HTMLElement | undefined;
+    const chips = steps.map((step, index) => {
+      const mod = MODULES[step.wire];
+      const chip = document.createElement(canReorder ? 'button' : 'span');
+      const formula = `${step.base} × ${step.localMult} × ${step.chainMult}`;
+      const action = index === 0 ? 'Sposta in fondo' : `Anticipa al posto ${index}`;
+      chip.className = 'seq-chip';
+      chip.dataset.accent = mod.accent;
+      chip.dataset.cell = `${step.r},${step.c}`;
+      chip.title = canReorder ? `${action} · ${formula}` : formula;
+      chip.innerHTML = `
+        <span class="seq-num">#${step.order}</span>
+        <span>${mod.shortName}</span>
+        <span class="seq-points">${step.points} pt</span>
+      `;
+      if (chip instanceof HTMLButtonElement) {
+        chip.type = 'button';
+        chip.setAttribute('aria-label', `Carica ${step.order}, ${mod.shortName}, ${step.points} punti stimati. ${action}.`);
+        chip.addEventListener('click', () => this.onNudgeWire(index));
+      }
+      if (chip.dataset.cell === focusedChip) nextFocus = chip;
+      return chip;
+    });
+    this.sequenceStrip.replaceChildren(...chips);
+    nextFocus?.focus();
+  }
+
   private formatLeveledSummary(
     id: WireModuleId,
     lv: number,
@@ -268,7 +324,7 @@ export class DockView {
       case 'cross':
         return `${st.basePts} pt · Raggio ${st.crossRange} caselle! Spacca corazze e barili.`;
       case 'amp':
-        return `${st.basePts} pt · +${st.ampChainBonus}× combo e raddoppia (×2) i vicini!`;
+        return `${st.basePts} pt · ×${(1 + (st.ampNeighborBonus ?? 1)).toLocaleString('it-IT')} alle esplosioni vicine.`;
       case 'prism':
         return `${st.basePts} pt · Piega i Fulmini a 90° (+${st.prismPerDeflect}× per rimbalzo).`;
       case 'siphon':

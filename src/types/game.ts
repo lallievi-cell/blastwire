@@ -3,6 +3,25 @@ export type ToolId = 'dig' | 'pin' | 'sonar' | WireModuleId;
 
 export type ChassisId = 'demolisher' | 'tesla' | 'surgeon';
 
+export type ObjectiveKind = 'quota' | 'relay' | 'plate' | 'barrel' | 'omega' | 'chain';
+
+export interface DrillSnapshot {
+  id: string;
+  salvosUsed: number;
+  outcome: 'playing' | 'passed' | 'retry';
+  beamMet: boolean;
+}
+
+export interface SectorObjective {
+  kind: ObjectiveKind;
+  title: string;
+  description: string;
+  progress: number;
+  required: number;
+  complete: boolean;
+  bestCombo?: number;
+}
+
 export type BiomeId = 'industrial' | 'quartz' | 'forge' | 'bunker' | 'emp' | 'omega';
 
 export type LayoutPattern =
@@ -62,7 +81,12 @@ export interface Cell {
   c: number;
   wall: boolean;
   barrel: boolean;
+  relay?: boolean;
+  relayActivated?: boolean;
+  relayOrder?: number;
+  missionTarget?: boolean;
   bastionTarget: boolean;
+  bastionPlate?: 'outer' | 'inner';
   isMine: boolean;
   omegaCore: boolean;
   omegaShield: boolean;
@@ -134,8 +158,12 @@ export interface SectorConfig {
   bossName?: string;
   bossRuleText?: string;
   bastionInterval?: number;
+  bastionPhases?: boolean;
   bonusCredits?: number;
   anomalyText: string;
+  objectiveKind?: ObjectiveKind;
+  objectiveCount?: number;
+  orderedRelays?: boolean;
 }
 
 export interface RouteContract {
@@ -151,6 +179,10 @@ export interface RouteContract {
   extraHotspots: number;
   targetMult: number;
   bonusCredits: number;
+  objectiveKind?: 'relay' | 'plate' | 'barrel';
+  objectiveTitle?: string;
+  objectiveDescription?: string;
+  resupply?: 'recon' | 'routing';
 }
 
 export interface ArcSegment {
@@ -181,6 +213,14 @@ export interface SalvoBreakdown {
   hasPotentialChain: boolean;
   willClearQuota: boolean;
   steps: SalvoStepEstimate[];
+  longestChain?: number;
+  missionImpacts?: {
+    relayHits: { r: number; c: number }[];
+    armorBreaks: { r: number; c: number }[];
+    bastionGuarded?: boolean;
+    barrelChains: { r: number; c: number; chainId?: number }[];
+    omegaCoreDestroyed: boolean;
+  };
 }
 
 export type DetonationEvent =
@@ -201,6 +241,7 @@ export type DetonationEvent =
       kind: 'barrel_blast';
       r: number;
       c: number;
+      chainId?: number;
       chainIndex: number;
       salvoMult: number;
       finalPts: number;
@@ -233,6 +274,11 @@ export type DetonationEvent =
       beamStyle: 'arc' | 'prism' | 'cross' | 'omega';
     }
   | {
+      kind: 'bastion_guard';
+      r: number;
+      c: number;
+    }
+  | {
       kind: 'armor_break';
       r: number;
       c: number;
@@ -245,6 +291,17 @@ export type DetonationEvent =
       r: number;
       c: number;
       credits: number;
+    }
+  | {
+      kind: 'relay_hit';
+      r: number;
+      c: number;
+    }
+  | {
+      kind: 'relay_wait';
+      r: number;
+      c: number;
+      first: number;
     }
   | {
       kind: 'unscramble';
@@ -270,6 +327,7 @@ export type DetonationEvent =
 export interface DetonationResolution {
   events: DetonationEvent[];
   chainCount: number;
+  longestChain?: number;
   salvoPoints: number;
   salvoCredits: number;
   omegaCoreDestroyed: boolean;
@@ -309,6 +367,7 @@ export interface ShopSummary {
   baseReward: number;
   moveBonus: number;
   overkillBonus: number;
+  chainBonus?: number;
   contractBonus: number;
   totalEarned: number;
 }
@@ -318,6 +377,7 @@ export interface GameSnapshot {
   chassisId: ChassisId;
   sector: number;
   config: SectorConfig;
+  objective: SectorObjective;
   shields: number;
   maxShields: number;
   credits: number;
@@ -333,6 +393,7 @@ export interface GameSnapshot {
   totalScore: number;
   totalMinesDetonated: number;
   maxChain: number;
+  sectorBestChain?: number;
   board: Cell[][];
   firstClickDone: boolean;
   canExtract: boolean;
@@ -346,6 +407,7 @@ export interface GameSnapshot {
   lastWireTool: WireModuleId;
   surgicalBonusMult: number;
   tutorialMode: boolean;
+  drill?: DrillSnapshot;
   tutorialStep: number;
   shopOpen: boolean;
   shopSummary: ShopSummary | null;
@@ -357,4 +419,11 @@ export interface GameSnapshot {
   relicDraftTaken: boolean;
   shopRerollsUsed: number;
   upgradeCounts: Record<ShopUpgradeId, number>;
+}
+
+export interface SavedRun {
+  version: 1;
+  snapshot: GameSnapshot;
+  wireOrderCounter: number;
+  autoWireUsedThisSector: boolean;
 }

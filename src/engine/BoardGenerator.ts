@@ -1,5 +1,7 @@
+import { getModuleStats } from '../data/modules';
 import type { Cell, LayoutPattern, SectorConfig } from '../types/game';
-import { recalculateCounts } from './MinesweeperLogic';
+import { resolveDetonation, type DetonationContext } from './DetonationResolver';
+import { cloneBoard, floodReveal, getNeighbors, recalculateCounts } from './MinesweeperLogic';
 import type { SeededRng } from './prng';
 
 export function createEmptyBoard(rows: number, cols: number): Cell[][] {
@@ -118,6 +120,63 @@ export function populateMinesAndAnomalies(
   safeC: number,
   rng: SeededRng,
 ): void {
+  const kind = cfg.objectiveKind;
+  if (kind !== 'relay' && kind !== 'plate' && kind !== 'barrel' && kind !== 'omega') {
+    populateBoard(board, cfg, safeR, safeC, rng);
+    return;
+  }
+
+  let fallback: Cell[][] | undefined;
+  let legacyFallback: Cell[][] | undefined;
+  let draft = cloneBoard(board);
+  const maxAttempts = cfg.bastionPhases ? 24 : 12;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    draft = cloneBoard(board);
+    if (!populateBoard(draft, cfg, safeR, safeC, rng.fork(`objective:${attempt}`))) continue;
+
+    if (cfg.bastionPhases) {
+      legacyFallback ??= draft;
+      // Two scans/digs at most, so the initial telegraph cannot armor a needed fuse.
+      const sources = findVisibleMines(draft, safeR, safeC, Math.min(cfg.moves, 2));
+      if (hasBastionPlan(draft, sources)) {
+        fallback = draft;
+        break;
+      }
+      fallback ??= hasBastionPlan(draft, new Set(draft.flat().filter((cell) => cell.isMine)))
+        ? draft : undefined;
+      continue;
+    }
+
+    fallback ??= draft;
+    const sources = findVisibleMines(draft, safeR, safeC, cfg.moves);
+    const targets = draft.flat().filter((cell) => cell.missionTarget || cell.relay);
+    const solvable = kind === 'barrel'
+      ? targets.some((target) => getNeighbors(draft, target.r, target.c).some((cell) => sources.has(cell)))
+      : hasDistinctSources(targets.map((target) => findCrossSources(draft, target, sources)));
+    if (solvable) {
+      fallback = draft;
+      break;
+    }
+  }
+
+  // The engine holds the clicked cell across generation. Keep its identity intact.
+  const selected = fallback ?? legacyFallback ?? draft;
+  for (const row of selected) {
+    for (const cell of row) {
+      // A valid ordinary plate mission is the last resort if no two-phase map can be found.
+      if (!fallback && legacyFallback) delete cell.bastionPlate;
+      Object.assign(board[cell.r][cell.c], cell);
+    }
+  }
+}
+
+function populateBoard(
+  board: Cell[][],
+  cfg: SectorConfig,
+  safeR: number,
+  safeC: number,
+  rng: SeededRng,
+): boolean {
   const rows = board.length;
   const cols = board[0]?.length ?? 0;
 
@@ -132,13 +191,11 @@ export function populateMinesAndAnomalies(
   }
   rng.shuffle(candidates);
 
-  // 1. Place mines
   const mineCount = Math.min(cfg.mines, candidates.length);
   for (let i = 0; i < mineCount; i++) {
     candidates[i].isMine = true;
   }
 
-  // 2. Boss S6 / Omega Core: visibly marked 2-phase boss mine
   if (cfg.anomaly === 'omega' && mineCount > 0) {
     const interiorMines = candidates
       .slice(0, mineCount)
@@ -149,41 +206,29 @@ export function populateMinesAndAnomalies(
     coreCell.omegaShield = true;
   }
 
-  // 3. Place Seismic Hotspots (mix of mine & non-mine so zero leak!)
-  const hsCount = cfg.hotspots || 2;
-  const hsPool = rng.shuffle([...candidates]);
-  let hsPlaced = 0;
-  const normalMine = candidates.slice(0, mineCount).find((t) => !t.omegaCore);
-  if (normalMine) {
-    normalMine.hotspot = true;
-    hsPlaced++;
-  }
-  for (const tile of hsPool) {
-    if (hsPlaced >= hsCount) break;
-    if (!tile.hotspot && !tile.omegaCore) {
-      tile.hotspot = true;
-      hsPlaced++;
-    }
+  const safeCells = candidates.slice(mineCount);
+  const missionPlaced = placeMissionTargets(board, cfg, safeCells, safeR, safeC, rng);
+
+  // Hotspots are independent of mine placement on eligible tiles.
+  const hsPool = rng.shuffle(candidates.filter((cell) => !cell.omegaCore && !cell.relay && !cell.missionTarget));
+  for (const tile of hsPool.slice(0, cfg.hotspots)) {
+    tile.hotspot = true;
   }
 
-  // 4. Place Interactive Gas Barrels on safe non-hotspot tiles (visible chain catalysts!)
-  const barrelCount = cfg.barrels || 0;
+  const barrelCount = cfg.barrels - safeCells.filter((cell) => cell.barrel).length;
   if (barrelCount > 0) {
     const barrelPool = rng.shuffle(
-      candidates
-        .slice(mineCount)
-        .filter(
-          (t) =>
-            !t.hotspot &&
-            (Math.abs(t.r - safeR) > 2 || Math.abs(t.c - safeC) > 2),
-        ),
+      safeCells.filter((cell) => (
+        !cell.hotspot && !cell.relay && !cell.missionTarget
+        && (Math.abs(cell.r - safeR) > 2 || Math.abs(cell.c - safeC) > 2)
+      )),
     );
     for (let i = 0; i < Math.min(barrelCount, barrelPool.length); i++) {
       barrelPool[i].barrel = true;
     }
   }
 
-  // 5. Place Crystals UNIFORMLY across mines and safe cells (ZERO mine-location leak!)
+  // Crystals can cover a mine or a safe tile.
   if (
     cfg.anomaly === 'crystals' ||
     cfg.anomaly === 'armor' ||
@@ -195,37 +240,32 @@ export function populateMinesAndAnomalies(
     let placed = 0;
     for (const tile of crysPool) {
       if (placed >= crysCount) break;
-      if (!tile.omegaCore && !tile.hotspot && !tile.barrel) {
+      if (!tile.omegaCore && !tile.hotspot && !tile.barrel && !tile.relay && !tile.missionTarget) {
         tile.crystal = true;
         placed++;
       }
     }
   }
 
-  // 6. Place Armored Plates outside the 5x5 breathing ring around first click
+  // Leave space for the opening by putting the extra plates outside its 5×5 area.
   if (cfg.anomaly === 'armor' || cfg.anomaly === 'omega' || cfg.anomaly === 'bastion') {
     const armCount =
       cfg.anomaly === 'omega' ? 5 : cfg.anomaly === 'bastion' ? 3 : 6;
-    const outerSafe = candidates
-      .slice(mineCount)
-      .filter(
-        (t) =>
-          !t.crystal &&
-          !t.hotspot &&
-          !t.barrel &&
-          (Math.abs(t.r - safeR) > 2 || Math.abs(t.c - safeC) > 2),
-      );
+    const outerSafe = safeCells.filter((cell) => (
+      !cell.crystal && !cell.hotspot && !cell.barrel && !cell.relay && !cell.missionTarget
+      && (Math.abs(cell.r - safeR) > 2 || Math.abs(cell.c - safeC) > 2)
+    ));
     const armPool = rng.shuffle(outerSafe);
-    for (let i = 0; i < Math.min(armCount, armPool.length); i++) {
-      armPool[i].armored = true;
+    const extraCount = Math.max(0, armCount - safeCells.filter((cell) => cell.armored).length);
+    for (const tile of armPool.slice(0, extraCount)) {
+      tile.armored = true;
     }
   }
 
-  // 7. Place EMP Scramble tiles
   if (cfg.anomaly === 'scramble' || cfg.anomaly === 'omega') {
     const maxScr = cfg.anomaly === 'omega' ? 4 : 6;
     const scrPool = rng.shuffle(
-      candidates.slice(mineCount).filter((t) => !t.armored && !t.barrel),
+      safeCells.filter((t) => !t.armored && !t.barrel && !t.relay),
     );
     for (let i = 0; i < Math.min(maxScr, scrPool.length); i++) {
       scrPool[i].scrambled = true;
@@ -233,11 +273,212 @@ export function populateMinesAndAnomalies(
   }
 
   recalculateCounts(board, false);
+  return missionPlaced;
+}
+
+const CROSS_DIRECTIONS = [[-1, 0], [0, 1], [1, 0], [0, -1]] as const;
+const STARTER_CROSS_RANGE = getModuleStats('cross', 1).crossRange ?? 2;
+
+function findCrossSources(board: Cell[][], target: Cell, mines: Set<Cell>): Cell[] {
+  const sources: Cell[] = [];
+  for (const [dr, dc] of CROSS_DIRECTIONS) {
+    for (let distance = 1; distance <= STARTER_CROSS_RANGE; distance++) {
+      const cell = board[target.r + dr * distance]?.[target.c + dc * distance];
+      if (!cell || cell.wall) break;
+      if (mines.has(cell) && !cell.omegaCore && !cell.armored) sources.push(cell);
+    }
+  }
+  return sources;
+}
+
+const BASTION_TEST_CONTEXT: DetonationContext = {
+  chassisId: 'demolisher',
+  relics: [],
+  anomaly: 'bastion',
+  surgicalBonusMult: 0,
+  sectorScore: 0,
+  sectorTarget: 0,
+  shields: 3,
+  maxShields: 3,
+};
+
+function hasBastionPlan(board: Cell[][], sources: Set<Cell>): boolean {
+  const outer = board.flat().find((cell) => cell.bastionPlate === 'outer');
+  const inner = board.flat().find((cell) => cell.bastionPlate === 'inner');
+  if (!outer || !inner) return false;
+
+  const outerSources = findCrossSources(board, outer, sources);
+  const innerSources = findCrossSources(board, inner, sources);
+  for (const first of outerSources) {
+    const next = resolveDetonation(board, [{ ...first, wire: 'cross', wireOrder: 1 }], BASTION_TEST_CONTEXT)
+      .endBoardSnapshot;
+    if (next[outer.r][outer.c].armored || !next[inner.r][inner.c].armored) continue;
+    // These positions were deducible before firing, so the final salvo can be immediate.
+    if (innerSources.some(({ r, c }) => next[r][c].isMine && !next[r][c].armored)) return true;
+  }
+  return false;
+}
+
+function hasDistinctSources(choices: Cell[][]): boolean {
+  const claimed = new Map<Cell, number>();
+  function findSource(index: number, visited: Set<Cell>): boolean {
+    for (const source of choices[index]) {
+      if (visited.has(source)) continue;
+      visited.add(source);
+      const previous = claimed.get(source);
+      if (previous === undefined || findSource(previous, visited)) {
+        claimed.set(source, index);
+        return true;
+      }
+    }
+    return false;
+  }
+  return choices.every((_, index) => findSource(index, new Set()));
+}
+
+function placeMissionTargets(
+  board: Cell[][],
+  cfg: SectorConfig,
+  safeCells: Cell[],
+  safeR: number,
+  safeC: number,
+  rng: SeededRng,
+): boolean {
+  const kind = cfg.objectiveKind;
+  if (kind !== 'relay' && kind !== 'plate' && kind !== 'barrel' && kind !== 'omega') return true;
+
+  const required = cfg.objectiveCount ?? 2;
+  recalculateCounts(board);
+  const visibleMines = findVisibleMines(board, safeR, safeC, cfg.moves);
+  const allMines = new Set(board.flat().filter((cell) => cell.isMine && !cell.omegaCore));
+  const candidates = rng.shuffle([...safeCells]);
+
+  if (kind === 'barrel') {
+    const canBeBarrel = new Set(candidates);
+    function selectCluster(mines: Set<Cell>): Cell[] | undefined {
+      for (const start of candidates) {
+        if (!getNeighbors(board, start.r, start.c).some((center) => mines.has(center))) continue;
+        const cluster = new Set([start]);
+        for (const cell of cluster) {
+          if (cluster.size >= required) break;
+          for (const neighbor of getNeighbors(board, cell.r, cell.c)) {
+            if (canBeBarrel.has(neighbor)) cluster.add(neighbor);
+            if (cluster.size >= required) break;
+          }
+        }
+        if (cluster.size >= required) return [...cluster];
+      }
+      return undefined;
+    }
+
+    const cluster = selectCluster(visibleMines) ?? selectCluster(allMines);
+    if (!cluster) return false;
+    for (const barrel of cluster) {
+      barrel.barrel = true;
+      barrel.missionTarget = true;
+    }
+    return true;
+  }
+
+  function selectTargets(mines: Set<Cell>): Cell[] | undefined {
+    const offers = candidates.map((cell) => ({ cell, sources: findCrossSources(board, cell, mines) }));
+    offers.sort((a, b) => b.sources.length - a.sources.length);
+    const separate = (kind === 'plate' && cfg.anomaly === 'bastion') || cfg.orderedRelays;
+
+    for (const [index, first] of offers.entries()) {
+      if (first.sources.length === 0) break;
+      const selected = [first];
+      for (const offer of offers.slice(index + 1)) {
+        if (selected.length === required) break;
+        if (separate && selected.some(({ cell }) => (
+          Math.abs(cell.r - offer.cell.r) + Math.abs(cell.c - offer.cell.c) <= 2 * STARTER_CROSS_RANGE
+        ))) continue;
+        const sourceOptions = [...selected.map(({ sources }) => sources), offer.sources];
+        if (hasDistinctSources(sourceOptions)) selected.push(offer);
+      }
+      if (selected.length === required) return selected.map(({ cell }) => cell);
+    }
+    return undefined;
+  }
+
+  const selected = selectTargets(visibleMines) ?? selectTargets(allMines);
+  if (!selected) return false;
+  for (const [index, target] of selected.entries()) {
+    if (kind === 'plate') {
+      target.armored = true;
+      target.missionTarget = true;
+      if (cfg.bastionPhases) target.bastionPlate = index === 0 ? 'outer' : 'inner';
+    } else {
+      target.relay = true;
+      target.relayActivated = false;
+      if (cfg.orderedRelays) target.relayOrder = index + 1;
+    }
+  }
+  return true;
+}
+
+/** Certifies that mission fuse positions can be deduced from ordinary board numbers. */
+function findVisibleMines(board: Cell[][], r: number, c: number, moves: number): Set<Cell> {
+  const view = cloneBoard(board);
+  const cells = view.flat();
+  const neighbors = new Map(cells.map((cell) => [cell, getNeighbors(view, cell.r, cell.c)]));
+  const safe = new Set(cells.filter((cell) => (
+    cell.wall || cell.barrel || cell.relay || (cell.armored && cell.missionTarget)
+  )));
+  const mines = new Set(cells.filter((cell) => cell.omegaCore));
+  let digsLeft = moves - 1;
+  floodReveal(view, r, c);
+
+  let changed = true;
+  function infer(unknown: Cell[], count: number): void {
+    const known = count === 0 ? safe : count === unknown.length ? mines : null;
+    if (!known) return;
+    for (const cell of unknown) {
+      if (known.has(cell)) continue;
+      known.add(cell);
+      changed = true;
+    }
+  }
+
+  while (changed) {
+    changed = false;
+    const constraints = cells.flatMap((cell) => {
+      if (!cell.revealed || cell.scrambled) return [];
+      const adjacent = neighbors.get(cell)!;
+      const unknown = adjacent.filter((tile) => !tile.revealed && !safe.has(tile) && !mines.has(tile));
+      if (unknown.length === 0) return [];
+      const count = cell.adjMines - adjacent.filter((tile) => mines.has(tile)).length;
+      return [{ unknown, count }];
+    });
+
+    for (const { unknown, count } of constraints) infer(unknown, count);
+    if (changed) continue;
+    for (const larger of constraints) {
+      for (const smaller of constraints) {
+        if (smaller.unknown.length >= larger.unknown.length) continue;
+        if (!smaller.unknown.every((cell) => larger.unknown.includes(cell))) continue;
+        infer(
+          larger.unknown.filter((cell) => !smaller.unknown.includes(cell)),
+          larger.count - smaller.count,
+        );
+      }
+    }
+    if (changed || digsLeft <= 0) continue;
+
+    const next = [...safe].find((cell) => !cell.revealed && !cell.wall && !cell.barrel && !cell.armored && !cell.scrambled);
+    if (next) {
+      floodReveal(view, next.r, next.c);
+      digsLeft--;
+      changed = true;
+    }
+  }
+
+  return new Set([...mines].map((cell) => board[cell.r][cell.c]));
 }
 
 /**
- * Telegraphs up to `count` covered non-mine tiles that Il Bastione will armor next.
- * Players can counterplay by digging them before the countdown hits 0!
+ * Marks covered tiles independent of their contents. Players can scout a safe target
+ * or wire a confirmed mine before the countdown closes its armor.
  */
 export function selectBastionTargets(
   board: Cell[][],
@@ -255,9 +496,10 @@ export function selectBastionTargets(
         !cell.barrel &&
         !cell.armored &&
         !cell.wire &&
-        !cell.isMine &&
         !cell.omegaCore &&
-        !cell.hotspot
+        !cell.hotspot &&
+        !cell.relay &&
+        !cell.missionTarget
       ) {
         eligible.push(cell);
       }

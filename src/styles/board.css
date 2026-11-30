@@ -170,12 +170,30 @@
   height: min(100cqw, 100cqh);
   max-width: 100%;
   max-height: 100%;
-  gap: 5px;
+  gap: clamp(2px, 0.8cqw, 5px);
   grid-auto-rows: minmax(0, 1fr);
 }
 
 .grid-container.dense {
-  gap: 3.5px;
+  gap: clamp(2px, 0.65cqw, 3.5px);
+}
+
+.grid-row {
+  display: grid;
+  grid-template-columns: repeat(var(--grid-columns), minmax(0, 1fr));
+  column-gap: inherit;
+  min-height: 0;
+}
+
+.board-controls-hint {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* ==================== SCULPTED 3D TACTILE TILES ==================== */
@@ -201,6 +219,16 @@
 .grid-container.dense .grid-cell {
   border-radius: 6px;
   font-size: clamp(13px, 3.5vmin, 22px);
+}
+
+.grid-container .grid-cell {
+  touch-action: manipulation;
+}
+
+.grid-container .grid-cell:focus-visible {
+  z-index: 14;
+  outline: 2px solid #fff4c9;
+  outline-offset: -2px;
 }
 
 .grid-cell > svg {
@@ -315,9 +343,14 @@
   right: 2px;
 }
 
+.chord-check.chord-warning {
+  color: #ffe5d8;
+}
+
 /* Fully Completed Number (zero hidden tiles left around it -> auto-declutter!) */
 .cell-revealed.chord-done {
-  opacity: 0.48;
+  color: #aebbd0;
+  text-shadow: none;
 }
 
 .cell-revealed.over-flagged {
@@ -495,6 +528,98 @@
   padding: 1px 2.5px;
   top: 1.5px;
   right: 1.5px;
+}
+
+.grid-container.dense .tile-corner-tag.left {
+  right: auto;
+  left: 1.5px;
+}
+
+.grid-cell.cell-relay {
+  border: 1.5px dashed #a6f0ff;
+  background-color: #142b3b;
+  background-image: repeating-linear-gradient(-45deg, transparent 0 5px, #55dfff26 5px 7px);
+}
+
+.grid-cell.cell-relay-charged {
+  border-style: solid;
+  border-color: #aaffc3;
+  background-color: #112d2b;
+  background-image: none;
+}
+
+.tile-objective-badge {
+  position: absolute;
+  z-index: 7;
+  top: 2px;
+  left: 2px;
+  padding: 1px 2px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  background: #0a1722;
+  color: #bff4ff;
+  font-family: var(--font-mono);
+  font-size: clamp(7px, 1.65cqw, 10px);
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.tile-objective-badge.relay-letter {
+  min-width: 1.5em;
+  text-align: center;
+  font-size: clamp(9px, 2.3cqw, 13px);
+}
+
+.cell-bastion-plate .bastion-plate-badge {
+  color: #fff3de;
+  border-color: #ffbc61;
+  background: #43270c;
+  letter-spacing: 0;
+}
+
+.cell-bastion-outer:not(.cell-mission-target-complete) {
+  outline: 1px solid #ffbc61;
+  outline-offset: -2px;
+}
+
+.cell-bastion-plate.cell-bastion-inner .bastion-plate-badge {
+  color: #cdffef;
+  border-color: #82eed0;
+  background: #16392f;
+}
+
+.cell-bastion-inner:not(.cell-mission-target-complete) {
+  outline: 2px solid #82eed0;
+  outline-offset: -3px;
+}
+
+.cell-bastion-inner.cell-bastion-sealed {
+  outline: 2px dashed #ddbbff;
+}
+
+.cell-bastion-plate.cell-bastion-sealed .bastion-plate-badge {
+  color: #f3e3ff;
+  border-color: #ddbbff;
+  background: #3f2354;
+}
+
+.cell-bastion-plate.cell-mission-target-complete .bastion-plate-badge {
+  color: #dcffef;
+  border-color: #80e7ae;
+  background: #18402c;
+}
+
+.cell-mission-target .tile-objective-badge {
+  background: #211301;
+  color: #ffdc86;
+}
+
+.cell-relay-charged .tile-objective-badge,
+.cell-mission-target-complete .tile-objective-badge {
+  background: #0c2219;
+  color: #bcffd1;
 }
 
 /* Explicit Bottom Micro-Subtags (3×3 on Barrel, SCUDO/NUCLEO on Omega) */
@@ -757,4 +882,54 @@
 @keyframes pressCharge {
   0% { transform: scale(0.3); opacity: 0.4; }
   100% { transform: scale(1); opacity: 1; }
+}
+
+@media (max-width: 919px) {
+  #app {
+    overflow-y: auto;
+    scroll-padding-block: 8px;
+  }
+
+  .workspace {
+    flex-shrink: 0;
+    overflow: visible;
+  }
+
+  .board-column {
+    overflow: visible;
+  }
+
+  .board-wrapper {
+    min-height: min(calc(100vw - 24px), max(39svh, calc(var(--grid-columns, 7) * 31px + 24px)));
+  }
+}
+
+@container (max-width: 440px) {
+  .tile-objective-badge {
+    top: 1px;
+    left: 1px;
+    padding: 0 1px;
+  }
+
+  .cell-relay .cell-num-glyph {
+    transform: translateY(3px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board-wrapper,
+  .grid-cell,
+  .grid-cell::before,
+  .cell-emp-mark,
+  .board-flash,
+  .combo-callout {
+    animation: none;
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .grid-container .grid-cell:focus-visible {
+    outline-color: Highlight;
+  }
 }

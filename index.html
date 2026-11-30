@@ -18,8 +18,8 @@
       href="https://fonts.googleapis.com/css2?family=Barlow:wght@500;600;700&family=JetBrains+Mono:wght@600;700&family=Oxanium:wght@600;700;800&display=swap"
       rel="stylesheet"
     />
-    <script type="module" crossorigin src="./assets/app-CuDGNGvB.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/app-CXMeNzfh.css">
+    <script type="module" crossorigin src="./assets/app-BVWD2CYg.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/app-DjfIxccu.css">
   </head>
   <body>
     <!-- Painted subterranean vault backdrop + live atmospheric embers -->
@@ -61,32 +61,39 @@
               <span>₡</span>
               <span id="hud-credits">0</span>
             </div>
-            <button id="btn-speed" type="button" class="hud-icon-btn" title="Velocità animazioni (1× / 2×)">
-              1×
+            <button id="btn-settings" type="button" class="hud-icon-btn settings-open-btn" title="Impostazioni" aria-label="Impostazioni" aria-haspopup="dialog">
+              <span aria-hidden="true">⚙︎</span>
             </button>
-            <button id="btn-mute" type="button" class="hud-icon-btn" title="Audio On / Off" aria-label="Audio"></button>
+            <button id="btn-mute" type="button" class="hud-icon-btn" title="Attiva o disattiva l’audio" aria-label="Audio"></button>
             <button id="btn-help" type="button" class="hud-icon-btn" title="Come si gioca" aria-label="Aiuto">
               ?
             </button>
           </div>
         </div>
 
-        <!-- Objective Bar -->
-        <div class="hud-quota" aria-label="Obiettivo punti">
-          <div class="quota-label-row">
-            <span class="quota-caption">OBIETTIVO</span>
-            <span class="quota-numbers">
+        <section id="hud-objective" class="hud-quota mission-card" aria-labelledby="hud-objective-title">
+          <svg class="mission-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+            <circle cx="12" cy="12" r="7.5" />
+            <path d="M12 2v5m0 10v5M2 12h5m10 0h5" />
+            <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none" />
+          </svg>
+          <div class="mission-copy">
+            <h2 id="hud-objective-title" class="mission-title">Obiettivo del settore</h2>
+            <p id="hud-objective-description" class="mission-description"></p>
+          </div>
+          <div class="mission-meter">
+            <span id="hud-objective-status" class="mission-status" role="status"></span>
+            <div class="quota-track" aria-hidden="true">
+              <div id="hud-progress-bar" class="quota-fill"></div>
+              <div id="hud-est-bar" class="quota-est"></div>
+            </div>
+            <div class="mission-score" aria-label="Punti del settore">
               <span id="hud-score" class="score-now">0</span>
-              <span class="score-sep">/</span>
-              <span id="hud-target" class="score-target">300</span>
-              <span class="score-sep">PT</span>
-            </span>
+              <span id="hud-score-goal"><span class="score-sep">/</span><span id="hud-target" class="score-target">420</span></span>
+              <span class="score-sep">pt</span>
+            </div>
           </div>
-          <div class="quota-track">
-            <div id="hud-progress-bar" class="quota-fill"></div>
-            <div id="hud-est-bar" class="quota-est"></div>
-          </div>
-        </div>
+        </section>
       </header>
 
       <!-- GUIDED TUTORIAL BANNER -->
@@ -152,28 +159,40 @@
             <span class="board-corner tr" aria-hidden="true"></span>
             <span class="board-corner bl" aria-hidden="true"></span>
             <span class="board-corner br" aria-hidden="true"></span>
-            <div id="combo-callout" class="combo-callout">CATENA TRIPLA!</div>
-            <div id="board-flash" class="board-flash"></div>
+            <div id="combo-callout" class="combo-callout" aria-hidden="true">CATENA TRIPLA!</div>
+            <div id="board-flash" class="board-flash" aria-hidden="true"></div>
+            <p id="board-controls-hint" class="board-controls-hint">Frecce per muoverti · Invio per usare l’attrezzo · Maiusc+Invio per l’azione secondaria.</p>
             <div id="grid-container" class="grid-container" role="grid" aria-label="Campo minato"></div>
-            <canvas id="fx-canvas" class="fx-canvas"></canvas>
+            <canvas id="fx-canvas" class="fx-canvas" aria-hidden="true"></canvas>
           </div>
 
           <!-- Toast alert bar (briefly pops up on errors/events, otherwise quiet) -->
           <div id="toast-bar" class="toast-strip hidden">
-            <span id="toast-msg" class="toast-text"></span>
+            <span id="toast-msg" class="toast-text" role="status"></span>
           </div>
         </section>
 
         <!-- TACTICAL CONTROL DOCK -->
         <aside class="tactical-dock">
+          <section id="drill-active" class="drill-active hidden" aria-label="Comandi della prova">
+            <div class="drill-active-row">
+              <strong id="drill-salvos-left" role="status"></strong>
+              <button id="btn-exit-drill" type="button" class="btn-ghost">Esci dalla prova</button>
+            </div>
+            <details id="drill-active-details" class="drill-hint">
+              <summary>Suggerimento</summary>
+              <p id="drill-active-hint"></p>
+            </details>
+          </section>
+
           <!-- PUSH YOUR LUCK: EXTRACT BANNER (appears once Objective is cleared!) -->
           <div id="extract-bar" class="extract-bar hidden">
             <div class="extract-info">
-              <strong>OBIETTIVO SUPERATO!</strong>
+              <strong>MISSIONE COMPLETATA</strong>
               <span>Resta per punti extra o incassa ora</span>
             </div>
             <button id="btn-extract-now" type="button" class="btn-extract">
-              ESCI →
+              ESTRAI →
             </button>
           </div>
 
@@ -196,14 +215,15 @@
 
           <!-- DETONATE + FORMULA + SEQUENCE + RADAR PANEL -->
           <div class="dock-card detonate-card">
-            <!-- Formula Bar (slides open as soon as >=1 bomb is placed!) -->
             <div id="formula-bar" class="formula-bar hidden">
-              <div id="formula-terms" class="formula-terms"></div>
-              <span id="formula-total" class="formula-total">~0 PT</span>
+              <div class="salvo-preview-heading">
+                <span class="salvo-preview-label">Stima della salva</span>
+                <span id="formula-total" class="formula-total">~0 pt</span>
+              </div>
+              <div id="formula-terms" class="formula-terms">Se tutte le cariche sono su mine.</div>
+              <div id="salvo-mission-estimate" class="salvo-mission-estimate hidden"></div>
+              <div id="sequence-strip" class="sequence-strip hidden" aria-label="Ordine e stima per carica"></div>
             </div>
-
-            <!-- Interactive Tap-to-Reorder Sequence Strip (#1 -> #N) -->
-            <div id="sequence-strip" class="sequence-strip hidden" title="Tocca una bomba per anticiparla nell’ordine di scoppio"></div>
 
             <div class="detonate-row">
               <button id="btn-detonate" type="button" disabled class="detonate-btn disarmed">
@@ -214,7 +234,7 @@
                 <span id="btn-detonate-badge" class="detonate-badge hidden">0</span>
               </button>
 
-              <button id="btn-sonar-dock" type="button" class="sonar-quick-btn" title="Radar 3×3: indica 1 mina sicura">
+              <button id="btn-sonar-dock" type="button" class="sonar-quick-btn" title="Radar: rivela una mina nella zona 3×3">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
                   <circle cx="12" cy="12" r="2.4" fill="currentColor" />
                   <path d="M16.2 7.8a6 6 0 010 8.4M7.8 16.2a6 6 0 010-8.4M19 5a10 10 0 010 14M5 19A10 10 0 015 5" />
@@ -262,7 +282,7 @@
     <div id="modal-start" class="modal-backdrop">
       <div class="start-card">
         <div class="hero-stage">
-          <img class="hero-img" src="./assets/hero-B9mW8iV0.webp" alt="BLASTWIRE" />
+          <img class="hero-img" src="./assets/hero-B9mW8iV0.webp" alt="BLASTWIRE" fetchpriority="high" />
           <div class="hero-scrim"></div>
           <div id="start-best-box" class="hero-record hidden">
             <span>RECORD</span>
@@ -275,6 +295,7 @@
         </div>
 
         <div class="start-body">
+          <button id="btn-resume-run" type="button" class="btn-fire hidden">RIPRENDI PARTITA →</button>
           <div class="section-label">SCEGLI IL TUO SPECIALISTA</div>
           <div id="start-chassis-grid" class="specialist-grid"></div>
 
@@ -294,7 +315,92 @@
               <button id="btn-random-seed" type="button" class="btn-ghost">↻ Cambia</button>
             </div>
           </details>
+          <div class="start-mode-options">
+            <button id="btn-open-drills" type="button" class="btn-outline" aria-controls="modal-drills">Prove di detonazione</button>
+            <button id="btn-start-settings" type="button" class="btn-ghost" aria-haspopup="dialog">Impostazioni</button>
+          </div>
         </div>
+      </div>
+    </div>
+
+    <div id="modal-drills" class="modal-backdrop hidden">
+      <section class="drills-card" aria-labelledby="drills-title">
+        <header class="drills-header">
+          <img class="drills-key-art" src="./assets/drills-pmB4Vffb.webp" alt="" aria-hidden="true" loading="lazy" decoding="async" />
+          <div>
+            <h2 id="drills-title" class="modal-title">Prove di detonazione</h2>
+            <p id="drills-summary"></p>
+          </div>
+          <button id="btn-close-drills" type="button" class="hud-icon-btn" aria-label="Torna al menu principale">✕</button>
+        </header>
+        <div id="drills-selection" class="drills-selection">
+          <div id="drill-choices" class="drill-choices"></div>
+        </div>
+        <div id="drill-result" class="drill-result hidden">
+          <p id="drill-result-detail" class="drill-result-detail"></p>
+          <dl class="drill-result-stats">
+            <div>
+              <dt>Punteggio</dt>
+              <dd id="drill-result-score"></dd>
+            </div>
+            <div id="drill-record-stat">
+              <dt id="drill-record-label">Record</dt>
+              <dd id="drill-result-record"></dd>
+            </div>
+          </dl>
+          <details id="drill-result-details" class="drill-hint">
+            <summary>Suggerimento</summary>
+            <p id="drill-result-hint"></p>
+          </details>
+          <div class="drill-result-actions">
+            <button id="btn-retry-drill" type="button" class="btn-fire">Riprova</button>
+            <button id="btn-choose-drill" type="button" class="btn-outline">Altra prova</button>
+            <button id="btn-drill-menu" type="button" class="btn-ghost">Menu principale</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div id="modal-settings" class="modal-backdrop settings-backdrop hidden">
+      <div class="modal-card settings-card">
+        <div class="modal-header">
+          <h2 class="modal-title">Impostazioni</h2>
+          <button id="btn-close-settings" type="button" class="hud-icon-btn" aria-label="Chiudi impostazioni">✕</button>
+        </div>
+        <fieldset class="settings-group">
+          <legend>Audio</legend>
+          <label class="settings-row">
+            <span class="settings-label">Silenzia audio</span>
+            <input id="settings-muted" type="checkbox" />
+          </label>
+          <div class="settings-volume">
+            <label for="settings-effects">Effetti sonori</label>
+            <output id="settings-effects-value" for="settings-effects" aria-hidden="true">100%</output>
+            <input id="settings-effects" type="range" min="0" max="100" step="1" value="100" />
+          </div>
+          <div class="settings-volume">
+            <label for="settings-ambience">Ambiente sonoro</label>
+            <output id="settings-ambience-value" for="settings-ambience" aria-hidden="true">100%</output>
+            <input id="settings-ambience" type="range" min="0" max="100" step="1" value="100" />
+          </div>
+        </fieldset>
+        <fieldset class="settings-group">
+          <legend>Visibilità e movimento</legend>
+          <label class="settings-row">
+            <span id="settings-contrast-label" class="settings-label">Contrasto alto</span>
+            <input id="settings-contrast" type="checkbox" aria-labelledby="settings-contrast-label" aria-describedby="settings-contrast-hint" />
+            <small id="settings-contrast-hint" class="settings-hint">Testi più chiari e contorni più marcati sul tabellone.</small>
+          </label>
+          <label class="settings-row">
+            <span id="settings-motion-label" class="settings-label">Movimento ridotto</span>
+            <input id="settings-motion" type="checkbox" aria-labelledby="settings-motion-label" aria-describedby="settings-motion-hint" />
+            <small id="settings-motion-hint" class="settings-hint">Riduce vibrazioni ed effetti animati. Vale anche l’impostazione del dispositivo.</small>
+          </label>
+          <div class="settings-row">
+            <span class="settings-label">Velocità detonazioni</span>
+            <button id="btn-speed" type="button" class="btn-ghost settings-speed" aria-label="Raddoppia la velocità delle detonazioni" aria-pressed="false">1×</button>
+          </div>
+        </fieldset>
       </div>
     </div>
 
@@ -310,17 +416,23 @@
         </div>
 
         <div class="manual-block">
-          <h4>1. Le mine sono la tua arma</h4>
+          <h4>Scava e cabla</h4>
           <p>
             Scava le caselle sicure per leggere i numeri, proprio come a Campo Minato. Quando capisci dov’è una mina, <strong>piazzaci sopra una bomba</strong> invece di evitarla!
           </p>
           <p>
-            <strong>Attenzione all’ordine (#1, #2, #3):</strong> ogni scoppio aumenta il moltiplicatore della catena. Piazza prima <strong>Boost ×2</strong> e <strong>Fulmini</strong>, e lascia per ultime le mine sulle caselle d’oro!
+            L’ordine di scoppio cambia la catena. La stima per carica presuppone che tu abbia individuato le mine. Tocca una carica nella sequenza per spostarla.
           </p>
         </div>
 
         <div class="manual-block">
-          <h4>2. I tuoi esplosivi</h4>
+          <h4>Leggi la missione</h4>
+          <p>Controlla l’obiettivo sopra il tabellone. Raggiungi i <strong>relè</strong> e le <strong>piastre contrassegnate</strong> con un raggio o un’onda. Nelle missioni di deposito, innesca entrambi i barili contrassegnati nella stessa catena.</p>
+          <p>Il <strong>Bastione</strong> corazza le caselle segnalate ogni quattro scavi o scansioni. Per cablare il <strong>Nucleo Omega</strong>, attiva prima entrambi i relè.</p>
+        </div>
+
+        <div class="manual-block">
+          <h4>Scegli la carica</h4>
           <p>• <strong>C4:</strong> bomba classica, più numeri scoperti ha attorno e più punti fa.</p>
           <p>• <strong>Fulmine:</strong> si collega alle altre bombe sulla stessa riga/colonna e fa saltare le mine nascoste in mezzo.</p>
           <p>• <strong>Croce:</strong> esplode per 2 caselle nelle 4 direzioni, spacca le piastre blindate e innesca mine nascoste.</p>
@@ -330,11 +442,11 @@
         </div>
 
         <div class="manual-block">
-          <h4>3. Trucchi veloci</h4>
+          <h4>Comandi</h4>
           <p>
             <strong>Tocca un numero risolto:</strong> apre tutte le caselle sicure attorno in un colpo.<br />
             <strong>Tieni premuto (o tasto destro):</strong> piazza o rimuove rapidamente l’ultima bomba scelta.<br />
-            <strong>Tastiera PC:</strong> <code>Q</code> Scava · <code>F</code> Bandiera · <code>1–6</code> Bombe · <code>7</code> Radar · <code>Z</code> Annulla · <code>R</code> Inverti · <code>Spazio</code> Detona.
+            <strong>Tastiera</strong> · Nel tabellone, usa le frecce per muoverti, <code>Invio</code> per usare l’attrezzo e <code>Maiusc+Invio</code> per l’azione secondaria. <code>Q</code> Scava · <code>F</code> Bandiera · <code>1–6</code> Bombe · <code>7</code> Radar · <code>Z</code> Annulla · <code>R</code> Inverti · <code>Spazio</code> Detona.
           </p>
         </div>
 
@@ -345,6 +457,7 @@
           <button id="btn-replay-tutorial" type="button" class="btn-outline" style="flex:1 1 160px;font-size:13px;padding:11px 14px;">
             Guida Rapida (30s)
           </button>
+          <button id="btn-help-open-menu" type="button" class="btn-ghost">Menu principale</button>
         </div>
       </div>
     </div>
@@ -353,7 +466,7 @@
     <div id="modal-tiles" class="modal-backdrop hidden">
       <div class="tile-guide-card">
         <div class="tile-guide-hero">
-          <img class="tile-guide-hero-img" src="./assets/board_floor-Bh8fSWsU.webp" alt="" aria-hidden="true" />
+          <img class="tile-guide-hero-img" src="./assets/board_floor-Bh8fSWsU.webp" alt="" aria-hidden="true" loading="lazy" decoding="async" />
           <div class="tile-guide-hero-scrim"></div>
           <div class="tile-guide-hero-row">
             <div>
@@ -397,7 +510,7 @@
       <div class="armory-card">
         <!-- Full-bleed Illustrated Armory Banner -->
         <div class="armory-hero">
-          <img class="armory-hero-img" src="./assets/armory-B9nGVzL7.webp" alt="Banco da lavoro Arsenale" />
+          <img class="armory-hero-img" src="./assets/armory-B9nGVzL7.webp" alt="Banco da lavoro Arsenale" loading="lazy" decoding="async" />
           <div class="armory-hero-scrim"></div>
 
           <div class="armory-hero-top">
@@ -489,7 +602,7 @@
           <section id="armory-pane-percorso" class="armory-pane hidden">
             <div id="shop-routes-section">
               <div class="shop-section-head">
-                <span class="shop-section-title emerald">Scegli la Mappa del Prossimo Settore</span>
+              <span class="shop-section-title emerald">Scegli la prossima missione</span>
               </div>
               <div id="shop-routes-grid" class="shop-routes-grid"></div>
             </div>
@@ -540,8 +653,13 @@
                 <div class="summary-cell-label">Codice Partita</div>
                 <div id="vic-seed" class="summary-cell-val" style="font-size:14px;color:var(--accent-cyan);">BW-0000-00</div>
               </div>
-              <button id="btn-copy-vic-seed" type="button" class="btn-ghost">Copia</button>
+              <button id="btn-copy-vic-seed" type="button" class="btn-ghost" data-copy-run-link>Copia link</button>
             </div>
+          </div>
+
+          <p class="run-link-status" data-run-link-status role="status"></p>
+          <div class="seed-bar hidden">
+            <input class="seed-input run-link-url" data-run-link-url type="text" aria-label="Link partita" readonly />
           </div>
 
           <div class="start-cta-row" style="flex-direction:column;">
@@ -593,8 +711,13 @@
                 <div class="summary-cell-label">Codice Partita</div>
                 <div id="go-seed" class="summary-cell-val" style="font-size:14px;color:var(--ink-secondary);">BW-0000-00</div>
               </div>
-              <button id="btn-copy-go-seed" type="button" class="btn-ghost">Copia</button>
+              <button id="btn-copy-go-seed" type="button" class="btn-ghost" data-copy-run-link>Copia link</button>
             </div>
+          </div>
+
+          <p class="run-link-status" data-run-link-status role="status"></p>
+          <div class="seed-bar hidden">
+            <input class="seed-input run-link-url" data-run-link-url type="text" aria-label="Link partita" readonly />
           </div>
 
           <button id="btn-restart" type="button" class="btn-fire" style="width:100%;">
