@@ -202,6 +202,7 @@ export function estimateSalvo(
       relayActivated: cell.relayActivated,
       relayOrder: cell.relayOrder,
       bastionTarget: cell.bastionTarget,
+      bastionPlate: cell.bastionPlate,
       isMine: Boolean(wire || cell.sonarPing || cell.omegaCore),
       omegaCore: cell.omegaCore,
       omegaShield: cell.omegaShield,
@@ -267,6 +268,8 @@ export function estimateSalvo(
       totalBase += ev.points;
       baseWithLocal += ev.points;
       missionImpacts.armorBreaks.push({ r: ev.r, c: ev.c });
+    } else if (ev.kind === 'bastion_guard') {
+      missionImpacts.bastionGuarded = true;
     } else if (ev.kind === 'relay_hit') {
       missionImpacts.relayHits.push({ r: ev.r, c: ev.c });
     }
@@ -338,6 +341,8 @@ function resolveSalvo(
   const orderedRelays = pendingRelays
     .filter((cell) => cell.relayOrder !== undefined)
     .sort((a, b) => a.relayOrder! - b.relayOrder!);
+  const outerIntactAtStart = board.some((row) => row.some((cell) => cell.bastionPlate === 'outer' && cell.armored));
+  let outerBreachChain: number | undefined;
   const waveBonus = hasRelic('unstable_core') ? CHARGED_WAVE_BONUS : STANDARD_WAVE_BONUS;
   const initialMult = 1 + Math.min(0.6, ctx.surgicalBonusMult);
   const multForDepth = (depth: number) => initialMult + waveBonus * depth;
@@ -365,11 +370,20 @@ function resolveSalvo(
   const queue: QueueItem[] = [];
   const processedBlasts = new Set<string>();
   const warnedRelays = new Set<Cell>();
+  const warnedGuards = new Set<Cell>();
 
   const hitTileFromWave = (tr: number, tc: number, depth: number, chainId: number): void => {
     if (tr < 0 || tr >= rows || tc < 0 || tc >= cols) return;
     const t = board[tr][tc];
     if (t.wall || (t.omegaCore && relaysRemaining > 0)) return;
+    if (t.bastionPlate === 'inner' && t.armored && outerIntactAtStart &&
+      (outerBreachChain !== chainId || depth < 2)) {
+      if (!warnedGuards.has(t)) {
+        warnedGuards.add(t);
+        events.push({ kind: 'bastion_guard', r: tr, c: tc });
+      }
+      return;
+    }
     if (t.relay && !t.relayActivated) {
       const next = orderedRelays[0];
       if (t.relayOrder === undefined || next === t) {
@@ -408,6 +422,7 @@ function resolveSalvo(
 
     if (t.armored) {
       t.armored = false;
+      if (t.bastionPlate === 'outer') outerBreachChain = chainId;
       if (!t.isMine) {
         t.revealed = true;
         t.crater = true;

@@ -1,4 +1,5 @@
 import { MODULES } from './modules';
+import { getBastionPhase } from '../engine/Bastion';
 import { getNumberMarkStatus } from '../engine/MinesweeperLogic';
 import type { GameSnapshot } from '../types/game';
 import { MODULE_ICONS, TILE_ICONS } from '../ui/icons';
@@ -279,6 +280,20 @@ export function inspectBoardCell(
 
   if (cell.armored) {
     const g = TILE_GUIDE_BY_ID.armored;
+    if (cell.bastionPlate) {
+      const outer = cell.bastionPlate === 'outer';
+      const protectedInner = !outer && getBastionPhase(snap.board) === 'outer';
+      return {
+        guideId: 'armored',
+        name: outer ? 'Paratia esterna' : 'Paratia interna',
+        badge: outer ? 'FASE 1' : protectedInner ? 'PROTETTA' : 'ESPOSTA',
+        accent: protectedInner ? 'ice' : g.accent,
+        iconHtml: TILE_ICONS.armor,
+        desc: outer ? 'Colpisci l’esterna con un’onda. Apre la fase successiva.'
+          : protectedInner ? 'Cede dopo la paratia esterna. Nella stessa salva serve un secondo impatto della catena che ha aperto l’esterna.'
+          : 'Colpisci la paratia interna con un’onda per sbloccare l’uscita.',
+      };
+    }
     return {
       guideId: 'armored',
       name: cell.missionTarget ? 'Piastra di sbarramento' : g.name,

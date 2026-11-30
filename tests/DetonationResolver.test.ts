@@ -200,6 +200,53 @@ describe('DetonationResolver & Fair Estimator', () => {
     expect(result.longestChain).toBe(1);
   });
 
+  it('guards Bastion’s inner plate from a separate chain in the same salvo', () => {
+    const board = createEmptyBoard(7, 7);
+    Object.assign(board[0][0], { isMine: true, wire: 'cross', wireOrder: 1 });
+    Object.assign(board[0][2], { armored: true, missionTarget: true, bastionPlate: 'outer' });
+    Object.assign(board[4][1], { isMine: true, wire: 'cross', wireOrder: 2 });
+    board[4][2].barrel = true;
+    Object.assign(board[4][3], { armored: true, missionTarget: true, bastionPlate: 'inner' });
+    const ctx = makeCtx({ anomaly: 'bastion' });
+    const wires = getWiredCells(board);
+
+    expect(estimateSalvo(board, wires, ctx).missionImpacts?.armorBreaks).toEqual([{ r: 0, c: 2 }]);
+    const first = resolveDetonation(board, wires, ctx);
+    expect(first.events.filter((ev) => ev.kind === 'bastion_guard')).toEqual([
+      { kind: 'bastion_guard', r: 4, c: 3 },
+    ]);
+    expect(first.endBoardSnapshot[4][3].armored).toBe(true);
+
+    const followup = first.endBoardSnapshot;
+    Object.assign(followup[6][3], { isMine: true, wire: 'cross', wireOrder: 1 });
+    const followupWires = getWiredCells(followup);
+    expect(estimateSalvo(followup, followupWires, ctx).missionImpacts?.armorBreaks).toEqual([{ r: 4, c: 3 }]);
+    expect(resolveDetonation(followup, followupWires, ctx).endBoardSnapshot[4][3].armored).toBe(false);
+  });
+
+  it('requires a propagated impact after the outer breach to break both Bastion plates together', () => {
+    const board = createEmptyBoard(6, 6);
+    Object.assign(board[2][1], { isMine: true, wire: 'cross', wireOrder: 1 });
+    Object.assign(board[2][2], { armored: true, missionTarget: true, bastionPlate: 'outer' });
+    Object.assign(board[2][3], { armored: true, missionTarget: true, bastionPlate: 'inner' });
+    const ctx = makeCtx({ anomaly: 'bastion' });
+    const wires = getWiredCells(board);
+
+    const direct = resolveDetonation(board, wires, ctx);
+    expect(direct.endBoardSnapshot[2][2].armored).toBe(false);
+    expect(direct.endBoardSnapshot[2][3].armored).toBe(true);
+
+    board[3][2].barrel = true;
+    // Another charge on the same wave ignites the barrel after the outer break.
+    Object.assign(board[3][1], { isMine: true, wire: 'c4', wireOrder: 2 });
+    const linkedWires = getWiredCells(board);
+    const estimate = estimateSalvo(board, linkedWires, ctx);
+    const propagated = resolveDetonation(board, linkedWires, ctx);
+    expect(estimate.missionImpacts?.armorBreaks).toEqual([{ r: 2, c: 2 }, { r: 2, c: 3 }]);
+    expect(propagated.endBoardSnapshot[2][3].armored).toBe(false);
+    expect(estimate.totalPoints).toBe(propagated.salvoPoints);
+  });
+
   it('breaks Bastion armor and propagates to the mine underneath', () => {
     const board = createEmptyBoard(5, 5);
     board[2][1].isMine = true;

@@ -608,10 +608,12 @@ export class GameController {
         'Missione completata. Estrai per tornare all’Arsenale o resta per il bonus punti.',
         'success',
       );
+    } else if (!outcome.bastionFeedback?.toast && resolution.events.some((event) => event.kind === 'bastion_guard') && !snap.objective.complete) {
+      this.hudView.showToast('Paratia interna protetta. Apri prima l’esterna.', 'warn');
     } else if (waitingRelay?.kind === 'relay_wait') {
       const first = String.fromCharCode(64 + waitingRelay.first);
       this.hudView.showToast(`Ordine dei relè: ${first} doveva attivarsi prima. Il prossimo colpo può riattivare la sequenza.`, 'warn');
-    } else if (resolution.salvoPoints > 0) {
+    } else if (resolution.salvoPoints > 0 && !outcome.bastionFeedback?.toast) {
       this.hudView.showToast(
         `BOOM! ${resolution.chainCount} esplosioni per +${resolution.salvoPoints} PT!`,
         'warn',

@@ -104,12 +104,24 @@ export async function playDetonationSequence(
       continue;
     }
 
+    if (ev.kind === 'bastion_guard') {
+      fx.spawnExplosion(ev.r, ev.c, '#b892ff', 0.52);
+      fx.spawnPopup(ev.r, ev.c, 'PARATIA PROTETTA', '#d8c5ff', false);
+      continue;
+    }
+
     if (ev.kind === 'armor_break') {
       const cell = visualBoard[ev.r][ev.c];
       cell.armored = false;
       cell.revealed = true;
       cell.crater = true;
-      fx.spawnExplosion(ev.r, ev.c, '#94a3b8', 0.7);
+      const color = cell.bastionPlate === 'outer' ? '#ffc069' : cell.bastionPlate === 'inner' ? '#8fffe2' : '#94a3b8';
+      fx.spawnExplosion(ev.r, ev.c, color, cell.bastionPlate ? 1.25 : 0.7);
+      if (cell.bastionPlate) {
+        audio.playArmorSlam();
+        fx.spawnPopup(ev.r, ev.c, cell.bastionPlate === 'outer' ? 'ESTERNA ABBATTUTA' : 'VARCO APERTO', color, true);
+        boardView.render(initialSnap, visualBoard);
+      }
       if (ev.relicTriggered) {
         liveScore += ev.points;
         relicView.triggerPop(ev.relicTriggered, `+${ev.points} PT`);

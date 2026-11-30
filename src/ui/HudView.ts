@@ -5,6 +5,7 @@ import {
   TILE_GUIDE_BY_ID,
   type TileGuideId,
 } from '../data/tileGuide';
+import { getBastionInterval, getBastionPhase } from '../engine/Bastion';
 import { countLiveMines } from '../engine/MinesweeperLogic';
 import { watchReducedMotion } from '../fx/motion';
 import { TUTORIAL_STEPS } from '../tutorial/scenarios';
@@ -148,8 +149,9 @@ export class HudView {
 
     // The Bastion countdown remains visible while planning.
     this.anomalyPill.classList.remove('boss-alert', 'anomaly-info', 'hidden');
-    if (!snap.tutorialMode && snap.config.anomaly === 'bastion' && snap.config.bastionInterval) {
-      const left = snap.config.bastionInterval - snap.movesSinceBastion;
+    const interval = getBastionInterval(snap);
+    if (!snap.tutorialMode && !snap.objective.complete && interval) {
+      const left = interval - snap.movesSinceBastion;
       this.anomalyPill.classList.add('boss-alert');
       this.anomalyPill.textContent = `⌖ Corazza tra ${left}`;
     } else {
@@ -216,6 +218,19 @@ export class HudView {
     this.objectiveCard.classList.toggle('complete', complete);
     this.objectiveTitle.textContent = snap.drill ? snap.config.title : objective.title;
     this.objectiveDescription.textContent = snap.drill ? snap.config.anomalyText : objective.description;
+    const bastion = snap.config.bastionPhases ? getBastionPhase(snap.board) : null;
+    if (bastion === 'outer') {
+      this.objectiveTitle.textContent = 'Paratia esterna';
+      this.objectiveDescription.textContent = 'Apri l’esterna. Solo la stessa catena può raggiungere l’interna in questa salva.';
+    } else if (bastion === 'inner') {
+      this.objectiveTitle.textContent = 'Paratia interna esposta';
+      this.objectiveDescription.textContent = 'Colpisci l’interna. I mirini si chiudono ogni 2 azioni.';
+    } else if (bastion === 'cleared') {
+      this.objectiveTitle.textContent = 'Il Bastione è caduto';
+    } else if (snap.config.bastionPhases && snap.firstClickDone) {
+      this.objectiveTitle.textContent = 'Apri il varco';
+      this.objectiveDescription.textContent = 'Distruggi le piastre contrassegnate.';
+    }
     if (this.objectiveStatus.textContent !== status) this.objectiveStatus.textContent = status;
 
     if (score === 0) this.setScoreImmediate(0);

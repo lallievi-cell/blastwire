@@ -1,5 +1,6 @@
 import { getModuleStats } from '../data/modules';
 import type { Cell, LayoutPattern, SectorConfig } from '../types/game';
+import { resolveDetonation, type DetonationContext } from './DetonationResolver';
 import { cloneBoard, floodReveal, getNeighbors, recalculateCounts } from './MinesweeperLogic';
 import type { SeededRng } from './prng';
 
@@ -126,10 +127,25 @@ export function populateMinesAndAnomalies(
   }
 
   let fallback: Cell[][] | undefined;
+  let legacyFallback: Cell[][] | undefined;
   let draft = cloneBoard(board);
-  for (let attempt = 0; attempt < 12; attempt++) {
+  const maxAttempts = cfg.bastionPhases ? 24 : 12;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     draft = cloneBoard(board);
     if (!populateBoard(draft, cfg, safeR, safeC, rng.fork(`objective:${attempt}`))) continue;
+
+    if (cfg.bastionPhases) {
+      legacyFallback ??= draft;
+      // Two scans/digs at most, so the initial telegraph cannot armor a needed fuse.
+      const sources = findVisibleMines(draft, safeR, safeC, Math.min(cfg.moves, 2));
+      if (hasBastionPlan(draft, sources)) {
+        fallback = draft;
+        break;
+      }
+      fallback ??= hasBastionPlan(draft, new Set(draft.flat().filter((cell) => cell.isMine)))
+        ? draft : undefined;
+      continue;
+    }
 
     fallback ??= draft;
     const sources = findVisibleMines(draft, safeR, safeC, cfg.moves);
@@ -144,8 +160,13 @@ export function populateMinesAndAnomalies(
   }
 
   // The engine holds the clicked cell across generation. Keep its identity intact.
-  for (const row of fallback ?? draft) {
-    for (const cell of row) Object.assign(board[cell.r][cell.c], cell);
+  const selected = fallback ?? legacyFallback ?? draft;
+  for (const row of selected) {
+    for (const cell of row) {
+      // A valid ordinary plate mission is the last resort if no two-phase map can be found.
+      if (!fallback && legacyFallback) delete cell.bastionPlate;
+      Object.assign(board[cell.r][cell.c], cell);
+    }
   }
 }
 
@@ -270,6 +291,34 @@ function findCrossSources(board: Cell[][], target: Cell, mines: Set<Cell>): Cell
   return sources;
 }
 
+const BASTION_TEST_CONTEXT: DetonationContext = {
+  chassisId: 'demolisher',
+  relics: [],
+  anomaly: 'bastion',
+  surgicalBonusMult: 0,
+  sectorScore: 0,
+  sectorTarget: 0,
+  shields: 3,
+  maxShields: 3,
+};
+
+function hasBastionPlan(board: Cell[][], sources: Set<Cell>): boolean {
+  const outer = board.flat().find((cell) => cell.bastionPlate === 'outer');
+  const inner = board.flat().find((cell) => cell.bastionPlate === 'inner');
+  if (!outer || !inner) return false;
+
+  const outerSources = findCrossSources(board, outer, sources);
+  const innerSources = findCrossSources(board, inner, sources);
+  for (const first of outerSources) {
+    const next = resolveDetonation(board, [{ ...first, wire: 'cross', wireOrder: 1 }], BASTION_TEST_CONTEXT)
+      .endBoardSnapshot;
+    if (next[outer.r][outer.c].armored || !next[inner.r][inner.c].armored) continue;
+    // These positions were deducible before firing, so the final salvo can be immediate.
+    if (innerSources.some(({ r, c }) => next[r][c].isMine && !next[r][c].armored)) return true;
+  }
+  return false;
+}
+
 function hasDistinctSources(choices: Cell[][]): boolean {
   const claimed = new Map<Cell, number>();
   function findSource(index: number, visited: Set<Cell>): boolean {
@@ -358,6 +407,7 @@ function placeMissionTargets(
     if (kind === 'plate') {
       target.armored = true;
       target.missionTarget = true;
+      if (cfg.bastionPhases) target.bastionPlate = index === 0 ? 'outer' : 'inner';
     } else {
       target.relay = true;
       target.relayActivated = false;

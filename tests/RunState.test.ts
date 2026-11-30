@@ -6,6 +6,7 @@ import {
 } from '../src/data/tileGuide';
 import { GameEngine } from '../src/engine/RunState';
 import { createEmptyBoard } from '../src/engine/BoardGenerator';
+import { getBastionInterval, getBastionPhase } from '../src/engine/Bastion';
 import { recalculateCounts } from '../src/engine/MinesweeperLogic';
 
 describe('RunState GameEngine', () => {
@@ -97,6 +98,53 @@ describe('RunState GameEngine', () => {
     expect(snap.objective.complete).toBe(false);
     expect(result.bastionFeedback).toBeDefined();
     expect(snap.movesSinceBastion).toBe(0);
+  });
+
+  it('restores the exposed Bastion phase and its shorter armor countdown', () => {
+    const engine = new GameEngine('BW-PARATIA');
+    engine.startSector(3);
+    const state = engine.getSnapshot();
+    state.board = createEmptyBoard(8, 8);
+    state.firstClickDone = true;
+    state.movesSinceBastion = 2;
+    state.board[1][1].isMine = true;
+    state.board[6][4].isMine = true;
+    Object.assign(state.board[1][3], { armored: true, missionTarget: true, bastionPlate: 'outer' });
+    Object.assign(state.board[6][6], { armored: true, missionTarget: true, bastionPlate: 'inner' });
+    recalculateCounts(state.board);
+    engine.setTool('cross');
+    expect(engine.handleCellAction(1, 1).ok).toBe(true);
+    engine.executeDetonationSync();
+    expect(getBastionPhase(state.board)).toBe('inner');
+    expect(state.movesSinceBastion).toBe(0);
+    expect(state.canExtract).toBe(false);
+
+    const resumed = new GameEngine();
+    expect(resumed.restoreRun(JSON.parse(JSON.stringify(engine.exportRun())))).toBe(true);
+    expect(getBastionInterval(resumed.getSnapshot())).toBe(2);
+    expect(resumed.handleCellAction(6, 4).ok).toBe(true);
+    resumed.executeDetonationSync();
+    expect(resumed.getSnapshot().canExtract).toBe(true);
+  });
+
+  it('awards the Armory bonus for physical chained blasts', () => {
+    const engine = new GameEngine('BW-CATENA');
+    const state = engine.getSnapshot();
+    state.firstClickDone = true;
+    state.board[1][1].isMine = true;
+    state.board[1][2].barrel = true;
+    state.board[1][3].barrel = true;
+    recalculateCounts(state.board);
+    engine.setTool('c4');
+    engine.handleCellAction(1, 1);
+    expect(engine.executeDetonationSync()?.longestChain).toBe(3);
+    const reward = engine.openShop();
+    expect(reward.chainBonus).toBe(12);
+    expect(reward.totalEarned).toBe(
+      reward.baseReward + reward.moveBonus + reward.overkillBonus + reward.contractBonus + 12,
+    );
+    engine.advanceToNextSector();
+    expect(engine.getSnapshot().sectorBestChain).toBe(0);
   });
 
   it('prevents suicide total-clear exploit when stepping on last mine', () => {

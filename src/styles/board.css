@@ -572,6 +572,45 @@
   font-size: clamp(9px, 2.3cqw, 13px);
 }
 
+.cell-bastion-plate .bastion-plate-badge {
+  color: #fff3de;
+  border-color: #ffbc61;
+  background: #43270c;
+  letter-spacing: 0;
+}
+
+.cell-bastion-outer:not(.cell-mission-target-complete) {
+  outline: 1px solid #ffbc61;
+  outline-offset: -2px;
+}
+
+.cell-bastion-plate.cell-bastion-inner .bastion-plate-badge {
+  color: #cdffef;
+  border-color: #82eed0;
+  background: #16392f;
+}
+
+.cell-bastion-inner:not(.cell-mission-target-complete) {
+  outline: 2px solid #82eed0;
+  outline-offset: -3px;
+}
+
+.cell-bastion-inner.cell-bastion-sealed {
+  outline: 2px dashed #ddbbff;
+}
+
+.cell-bastion-plate.cell-bastion-sealed .bastion-plate-badge {
+  color: #f3e3ff;
+  border-color: #ddbbff;
+  background: #3f2354;
+}
+
+.cell-bastion-plate.cell-mission-target-complete .bastion-plate-badge {
+  color: #dcffef;
+  border-color: #80e7ae;
+  background: #18402c;
+}
+
 .cell-mission-target .tile-objective-badge {
   background: #211301;
   color: #ffdc86;

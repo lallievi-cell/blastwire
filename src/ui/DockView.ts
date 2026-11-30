@@ -251,6 +251,13 @@ export class DockView {
           : 'Nessun relè raggiunto dalla salva.';
       case 'plate': {
         const plates = impacts.armorBreaks.filter(({ r, c }) => snap.board[r][c].missionTarget);
+        if (snap.config.bastionPhases) {
+          if (plates.length === 2) return 'Questa catena aprirebbe entrambe le paratie.';
+          const plate = plates[0] && snap.board[plates[0].r][plates[0].c].bastionPlate;
+          if (plate === 'outer') return 'Esterna raggiunta · interna esposta dalla prossima salva.';
+          if (plate === 'inner') return 'Paratia interna raggiunta.';
+          if (impacts.bastionGuarded) return 'Paratia interna protetta. Apri prima l’esterna.';
+        }
         return plates.length > 0
           ? `Piastre bersaglio raggiunte · ${plates.length}`
           : 'Nessuna piastra bersaglio raggiunta.';

@@ -431,6 +431,11 @@ export class ModalsView {
         `<span class="reward-chip">Settore <strong>+${snap.shopSummary.baseReward}</strong></span>`,
         `<span class="reward-chip">Mosse <strong>+${snap.shopSummary.moveBonus}</strong></span>`,
       ];
+      if (snap.shopSummary.chainBonus) {
+        chips.push(
+          `<span class="reward-chip">Catena <strong>+${snap.shopSummary.chainBonus} ₡</strong></span>`,
+        );
+      }
       if (snap.shopSummary.overkillBonus > 0) {
         chips.push(
           `<span class="reward-chip">Extra <strong>+${snap.shopSummary.overkillBonus}</strong></span>`,

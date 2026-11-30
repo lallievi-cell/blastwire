@@ -35,6 +35,7 @@ import type {
   ToolId,
   WireModuleId,
 } from '../types/game';
+import { getBastionInterval, getBastionPhase } from './Bastion';
 import {
   applyLayoutWalls,
   createEmptyBoard,
@@ -125,6 +126,7 @@ export class GameEngine {
       totalScore: 0,
       totalMinesDetonated: 0,
       maxChain: 0,
+      sectorBestChain: 0,
       board: createEmptyBoard(cfg.rows, cfg.cols),
       firstClickDone: false,
       canExtract: false,
@@ -271,6 +273,7 @@ export class GameEngine {
     this.state.objective = createSectorObjective(cfg);
     this.state.sectorTarget = cfg.target;
     this.state.sectorScore = 0;
+    this.state.sectorBestChain = 0;
     this.state.moves =
       cfg.moves + this.state.bonusMoves + (this.hasRelic('fast_drill') ? 5 : 0);
     this.state.movesSinceBastion = 0;
@@ -965,8 +968,8 @@ export class GameEngine {
   }
 
   private tickBastionIfNeeded(fb: ActionFeedback, showToast = true): void {
-    const interval = this.state.config.bastionInterval;
-    if (!interval || this.state.config.anomaly !== 'bastion') return;
+    const interval = getBastionInterval(this.state);
+    if (!interval || this.state.objective.complete) return;
     if (this.state.isGameOver || this.state.tutorialMode) return;
 
     this.state.movesSinceBastion++;
@@ -1016,6 +1019,7 @@ export class GameEngine {
     tutorialDone: boolean;
     bastionFeedback?: ActionFeedback;
   } {
+    const bastionBefore = this.state.config.bastionPhases ? getBastionPhase(this.state.board) : null;
     this.state.board = res.endBoardSnapshot;
     this.state.surgicalBonusMult = 0;
     this.wireOrderCounter = 0;
@@ -1065,7 +1069,9 @@ export class GameEngine {
     }
 
     if (!this.state.tutorialMode) {
-      this.state.maxChain = Math.max(this.state.maxChain, res.longestChain ?? res.chainCount);
+      const chain = res.longestChain ?? res.chainCount;
+      this.state.maxChain = Math.max(this.state.maxChain, chain);
+      this.state.sectorBestChain = Math.max(this.state.sectorBestChain ?? 0, chain);
     }
 
     this.state.isDetonating = false;
@@ -1155,7 +1161,14 @@ export class GameEngine {
     }
 
     const bastionFeedback: ActionFeedback = { ok: true };
-    this.tickBastionIfNeeded(bastionFeedback);
+    if (bastionBefore === 'outer' && getBastionPhase(this.state.board) === 'inner') {
+      this.state.movesSinceBastion = 0;
+      selectBastionTargets(this.state.board, 2, this.rng.fork(`bastion-exposed:${this.state.sector}`));
+      bastionFeedback.toast = 'Paratia interna esposta. Il Bastione corazza ogni 2 azioni.';
+      bastionFeedback.toastTone = 'warn';
+    } else {
+      this.tickBastionIfNeeded(bastionFeedback);
+    }
     this.evaluatePostActionEndState();
 
     return {
@@ -1306,13 +1319,14 @@ export class GameEngine {
   openShop(): ShopSummary {
     if (this.state.shopOpen && this.state.shopSummary) return this.state.shopSummary;
     const baseReward = 65 + this.state.sector * 15;
-    const moveBonus = Math.min(54, this.state.moves * 3);
+    const moveBonus = Math.min(30, this.state.moves * 2);
+    const chainBonus = Math.min(60, Math.max(0, (this.state.sectorBestChain ?? 0) - 2) * 12);
     const overkillBonus = Math.min(
-      120,
+      90,
       Math.max(0, Math.floor((this.state.sectorScore - this.state.sectorTarget) / 20)),
     );
     const contractBonus = this.state.config.bonusCredits ?? 0;
-    const totalEarned = baseReward + moveBonus + overkillBonus + contractBonus;
+    const totalEarned = baseReward + moveBonus + chainBonus + overkillBonus + contractBonus;
     this.state.credits += totalEarned;
     this.state.shopOpen = true;
     this.state.canExtract = false;
@@ -1325,6 +1339,7 @@ export class GameEngine {
       baseReward,
       moveBonus,
       overkillBonus,
+      chainBonus,
       contractBonus,
       totalEarned,
     };

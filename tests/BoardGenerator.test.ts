@@ -61,6 +61,29 @@ describe('BoardGenerator mission layouts', () => {
       expect(targets).toHaveLength(2);
       expect(targets.every((cell) => !cell.isMine && !cell.wall)).toBe(true);
 
+      if (cfg.bastionPhases) {
+        const outer = targets.find((target) => target.bastionPlate === 'outer')!;
+        const inner = targets.find((target) => target.bastionPlate === 'inner')!;
+        expect(outer).toBeDefined();
+        expect(inner).toBeDefined();
+        const finish = getStarterCrossSources(board, outer).some((first) => {
+          first.wire = 'cross';
+          first.wireOrder = 1;
+          const next = detonate(board, cfg).endBoardSnapshot;
+          first.wire = null;
+          first.wireOrder = 0;
+          expect(next[outer.r][outer.c].armored).toBe(false);
+          expect(next[inner.r][inner.c].armored).toBe(true);
+          const second = getStarterCrossSources(next, next[inner.r][inner.c])[0];
+          if (!second) return false;
+          second.wire = 'cross';
+          second.wireOrder = 1;
+          return !detonate(next, cfg).endBoardSnapshot[inner.r][inner.c].armored;
+        });
+        expect(finish).toBe(true);
+        continue;
+      }
+
       const firstSources = getStarterCrossSources(board, targets[0]);
       const secondSources = getStarterCrossSources(board, targets[1]);
       const first = firstSources.find((source) => secondSources.some((other) => other !== source));

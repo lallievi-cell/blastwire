@@ -86,6 +86,7 @@ export interface Cell {
   relayOrder?: number;
   missionTarget?: boolean;
   bastionTarget: boolean;
+  bastionPlate?: 'outer' | 'inner';
   isMine: boolean;
   omegaCore: boolean;
   omegaShield: boolean;
@@ -157,6 +158,7 @@ export interface SectorConfig {
   bossName?: string;
   bossRuleText?: string;
   bastionInterval?: number;
+  bastionPhases?: boolean;
   bonusCredits?: number;
   anomalyText: string;
   objectiveKind?: ObjectiveKind;
@@ -215,6 +217,7 @@ export interface SalvoBreakdown {
   missionImpacts?: {
     relayHits: { r: number; c: number }[];
     armorBreaks: { r: number; c: number }[];
+    bastionGuarded?: boolean;
     barrelChains: { r: number; c: number; chainId?: number }[];
     omegaCoreDestroyed: boolean;
   };
@@ -269,6 +272,11 @@ export type DetonationEvent =
       r2: number;
       c2: number;
       beamStyle: 'arc' | 'prism' | 'cross' | 'omega';
+    }
+  | {
+      kind: 'bastion_guard';
+      r: number;
+      c: number;
     }
   | {
       kind: 'armor_break';
@@ -359,6 +367,7 @@ export interface ShopSummary {
   baseReward: number;
   moveBonus: number;
   overkillBonus: number;
+  chainBonus?: number;
   contractBonus: number;
   totalEarned: number;
 }
@@ -384,6 +393,7 @@ export interface GameSnapshot {
   totalScore: number;
   totalMinesDetonated: number;
   maxChain: number;
+  sectorBestChain?: number;
   board: Cell[][];
   firstClickDone: boolean;
   canExtract: boolean;

@@ -70,9 +70,10 @@ const CAMPAIGN_SECTORS: SectorConfig[] = [
     objectiveKind: 'plate',
     isBoss: true,
     bossName: 'BOSS · IL BASTIONE',
-    bossRuleText: 'Distruggi le piastre contrassegnate. Dopo 3 scavi, scansioni o salve il Bastione corazza le celle nel mirino.',
+    bossRuleText: 'Apri la paratia esterna. L’interna cede dalla salva successiva, oppure se la stessa catena la raggiunge dopo un rilancio.',
     bastionInterval: 3,
-    anomalyText: 'BOSS · I mirini si chiudono dopo 3 azioni',
+    bastionPhases: true,
+    anomalyText: 'Due paratie · corazza dopo 3 azioni, poi dopo 2',
   },
   {
     sector: 4,
@@ -180,9 +181,10 @@ export function getSectorConfig(
       bossRuleText: isOmega
         ? 'Carica i relè e distruggi il Nucleo a 2 fasi.'
         : isBastion
-          ? 'Ogni 3 scavi, scansioni o salve blinda le caselle nel mirino.'
+          ? 'Apri la paratia esterna. L’interna cede dalla salva successiva, oppure se la stessa catena la raggiunge dopo un rilancio.'
           : undefined,
       bastionInterval: isBastion ? 3 : undefined,
+      bastionPhases: isBastion ? true : undefined,
       anomalyText: isOmega
         ? `Abisso ${sectorNum} · Nucleo Omega a 2 fasi`
         : isBastion
@@ -242,7 +244,12 @@ export function createSectorObjective(config: SectorConfig): SectorObjective {
         title: 'Riattiva la rete EMP',
         description: 'Colpisci il relè A prima del relè B. Puoi collegarli nella stessa salva.',
       }
-    : OBJECTIVE_COPY[kind];
+    : config.bastionPhases
+      ? {
+          title: 'Apri le due paratie',
+          description: 'Inizia dalla paratia esterna. Cerca una catena che prosegua fino all’interna.',
+        }
+      : OBJECTIVE_COPY[kind];
   return { ...copy, kind, progress: 0, required, complete: false };
 }
 

@@ -1,4 +1,5 @@
 import { MODULES } from '../data/modules';
+import { getBastionPhase } from '../engine/Bastion';
 import { getNeighbors, getNumberMarkStatus } from '../engine/MinesweeperLogic';
 import { TUTORIAL_STEPS } from '../tutorial/scenarios';
 import type { Cell, GameSnapshot } from '../types/game';
@@ -276,6 +277,7 @@ export class BoardView {
   /** Renders board via dirty-cell diffing. Returns true if grid dimensions changed. */
   render(snap: GameSnapshot, overrideBoard?: Cell[][]): boolean {
     const board = overrideBoard ?? snap.board;
+    const outerIntact = getBastionPhase(snap.isDetonating ? snap.board : board) === 'outer';
     this.lastBoardSnapshot = board;
     const rows = board.length;
     const cols = board[0]?.length ?? 0;
@@ -322,7 +324,7 @@ export class BoardView {
           hasUnopened ? 1 : 0
         }|${isTutTarget ? 1 : 0}|${cell.relay ? 1 : 0}|${cell.relayActivated ? 1 : 0}|${cell.relayOrder ?? ''}|${
           cell.missionTarget ? 1 : 0
-        }`;
+        }|${cell.bastionPlate ?? ''}|${cell.bastionPlate === 'inner' && outerIntact ? 1 : 0}`;
 
         if (!rebuilt && this.prevStateKey[r][c] === key) continue;
         const wasRevealed = this.prevStateKey[r][c].split('|')[4] === '1';
@@ -337,6 +339,7 @@ export class BoardView {
           hasHotspotMaster,
           isTutTarget,
           !rebuilt && !wasRevealed && cell.revealed,
+          outerIntact,
         );
       }
     }
@@ -352,6 +355,7 @@ export class BoardView {
     hasHotspotMaster: boolean,
     isTutTarget: boolean,
     justRevealed: boolean,
+    outerIntact: boolean,
   ): void {
     const classes: string[] = ['grid-cell'];
     const labels: string[] = [`Riga ${cell.r + 1}, colonna ${cell.c + 1}`];
@@ -464,6 +468,16 @@ export class BoardView {
       const objectiveClass = relayLetter ? 'tile-objective-badge relay-letter' : 'tile-objective-badge';
       labels.push(`${relayName} ${cell.relayActivated ? 'attivato' : 'da attivare con un’onda'}`);
       html += `<span class="${objectiveClass}">${cell.relayActivated ? '✓ ' : ''}${badge}</span>`;
+    } else if (cell.bastionPlate) {
+      const outer = cell.bastionPlate === 'outer';
+      const name = outer ? 'Paratia esterna' : 'Paratia interna';
+      const status = !cell.armored ? 'abbattuta' : outer ? 'da abbattere' : outerIntact ? 'protetta' : 'esposta';
+      const badge = !cell.armored ? '✓' : outer ? '1' : outerIntact ? '2 ▪' : '2 ↗';
+      classes.push('cell-bastion-plate', outer ? 'cell-bastion-outer' : 'cell-bastion-inner');
+      if (cell.armored && !outer && outerIntact) classes.push('cell-bastion-sealed');
+      if (!cell.armored) classes.push('cell-mission-target-complete');
+      labels.push(`${name} ${status}`);
+      html += `<span class="tile-objective-badge bastion-plate-badge">${badge}</span>`;
     } else if (cell.missionTarget) {
       const completed = !cell.barrel && !cell.armored;
       classes.push('cell-mission-target');
